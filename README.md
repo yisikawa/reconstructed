@@ -21,7 +21,7 @@
 | `Palladium.sln` / `Palladium.vcxproj` | Visual Studio 2022 用ソリューション / プロジェクト (Win32, Release/Debug) |
 | `build.bat` | MSVC 2022 + DirectX SDK (June 2010) でのビルドスクリプト |
 | `ffxitool5_rebuilt.exe` | ビルド結果 (検証用) |
-| `effect.txt` | エフェクト名定義 (`*EFFECT INFO`、CP932)。`reconstructed` 単体で動作するよう同梱 |
+| `effect.txt` | エフェクト名定義 (`*EFFECT INFO`、UTF-8)。`reconstructed` 単体で動作するよう同梱 |
 | `ffxitool.ini` | `[GENERIC] LEVEL` の読み書き用設定ファイル（値はデバイス選択に未使用） |
 | `tools/verify_window.ps1` | 起動・タイトル・GREEN ピクセル数・キー切替・終了を検証する PowerShell スクリプト |
 | `docs/01-basic-design.md` / `02-functional-design.md` / `03-detailed-design.md` | 基本設計・機能設計・詳細設計 |
@@ -61,7 +61,7 @@ cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
 
 実行には FFXI のデータ (レジストリ `HKLM\SOFTWARE\PlayOnline\InstallFolder\0001` または
 カレントディレクトリの FFXI フォルダ構成) が必要です。
-`effect.txt` は元の ffxitool5 のもの (CP932、`*EFFECT INFO` セクション) をそのまま使えます。
+`effect.txt` は UTF-8 で記述します (`*EFFECT INFO` セクション)。旧来の CP932 版もそのまま読み込めます。
 本フォルダには `effect.txt` と `ffxitool.ini` を同梱しているため、`reconstructed` フォルダ単体
 （`ffxitool5_rebuilt.exe` をこのフォルダから実行）で動作します。検証スクリプト
 `tools\verify_window.ps1` も既定でこのフォルダをカレントディレクトリとして起動します。
@@ -124,7 +124,7 @@ DirectSound 部分は元バイナリと同じ DirectSound 8 (`IDirectSound8` / `
   （`m` キーで `FFXITool5 プロテスV [2847] ROM\10\55.DAT Ver.8.02.05.0` に切替）
 - 実行中 `ALIVE=True`、終了コード `0`（オリジナルは終了時 `0xC0000005`）
 - エフェクト 2848 の 2 秒時点: GREEN ピクセル数 2325（オリジナル 2295）、
-  効果領域の平均 RGB は一致（`screenshot_original.png` との大字差分 0.07%）
+  効果領域の平均 RGB は一致（`screenshots/screenshot_original.png` との大字差分 0.07%）
 - 3 秒時点: GREEN 138 前後（オリジナル 149）で近似。4 秒はオリジナルが
   3〜4 秒付近でほぼ停止／クラッシュするため比較対象外
 - サウンド: DirectSound セッションが Active、ピーク値はオリジナルとほぼ一致し、

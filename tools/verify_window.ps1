@@ -2,7 +2,7 @@ param(
   [string]$Exe = (Join-Path $PSScriptRoot "..\ffxitool5_rebuilt.exe"),
   [string]$WorkDir = (Split-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\ffxitool5_rebuilt.exe")))),
   [int]$WaitMs = 5000,
-  [string]$Out = (Join-Path $PSScriptRoot "..\shot.png"),
+  [string]$Out = (Join-Path $PSScriptRoot "..\screenshots\shot.png"),
   [switch]$SendM,
   [switch]$Close
 )
@@ -33,6 +33,8 @@ if ($h -ne [IntPtr]::Zero) {
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($r.Left, $r.Top, 0, 0, $bmp.Size)
     $g.Dispose()
+    $outDir = Split-Path -Parent $Out
+    if ($outDir -and -not (Test-Path $outDir)) { [void](New-Item -ItemType Directory -Force $outDir) }
     $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
     for ($y = 0; $y -lt $hh; $y += 2) {
       for ($x = 0; $x -lt $w; $x += 2) {

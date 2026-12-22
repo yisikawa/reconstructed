@@ -2428,17 +2428,22 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     SetFocus(g_hwndMain);
 
     // ---- parse effect.txt (*EFFECT INFO section: "id,name") ----
+    // File is UTF-8; names are converted to ANSI (CP932) for the ANSI APIs.
+    // A legacy CP932 file is also accepted as a fallback.
     FILE* fp = fopen(".\\effect.txt", "r");
     if (fp) {
         char line[256];
         bool inEffectInfo = false;
         while (fgets(line, 0xff, fp)) {
-            if (line[0] == '/') continue;
-            if (line[0] == '*') {
-                inEffectInfo = (strncmp(line + 1, "EFFECT INFO", 11) == 0);
+            char* p = line;
+            if ((unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF)
+                p += 3; // UTF-8 BOM
+            if (p[0] == '/') continue;
+            if (p[0] == '*') {
+                inEffectInfo = (strncmp(p + 1, "EFFECT INFO", 11) == 0);
             } else if (inEffectInfo) {
-                long no = atol(line);
-                char* comma = strchr(line, ',');
+                long no = atol(p);
+                char* comma = strchr(p, ',');
                 if (comma) {
                     char* name = comma + 1;
                     for (char* q = name; *q; q++) {
@@ -2446,7 +2451,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                     }
                     if (no > 0 && g_effectNameCount < (int)(sizeof(g_effectNames) / sizeof(g_effectNames[0]))) {
                         g_effectNames[g_effectNameCount].no = (int)no;
-                        lstrcpynA(g_effectNames[g_effectNameCount].name, name, 64);
+                        char converted[256];
+                        const char* stored = name;
+                        wchar_t wname[256];
+                        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, wname,
+                                                (int)(sizeof(wname) / sizeof(wname[0]))) > 0 &&
+                            WideCharToMultiByte(CP_ACP, 0, wname, -1, converted, (int)sizeof(converted),
+                                                NULL, NULL) > 0) {
+                            stored = converted;
+                        }
+                        lstrcpynA(g_effectNames[g_effectNameCount].name, stored, 64);
                         g_effectNameCount++;
                     }
                 }

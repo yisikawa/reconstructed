@@ -22,8 +22,8 @@ x64/
 /ffxitool5_rebuilt.exe
 
 # Screenshots
-/screenshot*.png
-/shot_*.png
+/screenshots/*.png
+/screenshots/*.jpg
 
 # Superpowers working files
 .superpowers/
