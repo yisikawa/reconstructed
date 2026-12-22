@@ -1,0 +1,29 @@
+# Visual Studio
+.vs/
+*.user
+
+# Build output
+Debug/
+Release/
+x64/
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.iobj
+*.ipdb
+*.res
+*.tlog
+*.log
+*.recipe
+*.FileListAbsolute.txt
+
+# Build output (root)
+/ffxitool5_rebuilt.exe
+
+# Screenshots
+/screenshot*.png
+/shot_*.png
+
+# Superpowers working files
+.superpowers/

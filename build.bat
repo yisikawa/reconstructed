@@ -1,0 +1,16 @@
+@echo off
+setlocal
+if not defined DXSDK_DIR set "DXSDK_DIR=C:\Program Files (x86)\Microsoft DirectX SDK (June 2010)\"
+if not exist "%DXSDK_DIR%Include\d3d9.h" (
+  echo DirectX SDK not found. Set DXSDK_DIR to the June 2010 SDK folder.
+  exit /b 1
+)
+call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars32.bat" >nul
+if errorlevel 1 exit /b 1
+set "INCLUDE=%DXSDK_DIR%Include;%INCLUDE%"
+set "LIB=%DXSDK_DIR%Lib\x86;%LIB%"
+rc /nologo /fo Palladium.res Palladium.rc
+if errorlevel 1 exit /b 1
+cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 Palladium.cpp Palladium.res /link /SUBSYSTEM:WINDOWS /OUT:ffxitool5_rebuilt.exe
+if errorlevel 1 exit /b 1
+echo Build OK: ffxitool5_rebuilt.exe
