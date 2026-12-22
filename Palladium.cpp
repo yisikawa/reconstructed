@@ -146,6 +146,8 @@ struct FFXIFile
 };
 
 static FFXIFile g_effectFile;           // 0x49e428
+static FFXIFile g_sharedFile;           // ROM\0\0.DAT (shared common effect chunks)
+static bool     g_sharedReady = false;
 
 // -----------------------------------------------------------------------------
 // Effect / particle data structures (see REPORT.md)
@@ -231,10 +233,50 @@ struct EffectNameEntry
 {
     int  no;
     char name[64];
+    int  category;   // index into g_categories; -1 if outside any category
 };
+#define MAX_EFFECT_CATEGORIES 16
+struct EffectCategory
+{
+    char name[64];
+    int  first;      // first index in g_effectNames
+    int  count;      // number of entries in this category
+};
+static EffectCategory g_categories[MAX_EFFECT_CATEGORIES];
+static int  g_categoryCount = 0;
 static EffectNameEntry g_effectNames[4096];
 static int  g_effectNameCount = 0;
 static char g_effectTitleName[68];  // 0x4563d8
+
+// Effect panel (owner-drawn palette with standard Win32 controls)
+#define IDM_TOGGLE_PANEL 1001
+#define IDM_EXIT 1002
+#define IDC_PANEL_CATEGORY 2001
+#define IDC_PANEL_LIST 2002
+#define IDC_PANEL_SCHEDULE 2003
+#define MAX_SCHEDULES 64
+static HWND  g_hwndPanel      = NULL;
+static HWND  g_hwndCategory   = NULL;
+static HWND  g_hwndEffectList = NULL;
+static HWND  g_hwndSchedule   = NULL;
+static HMENU g_hMenuMain      = NULL;
+static HFONT g_hFontPanel     = NULL;
+static bool  g_panelUpdating  = false;
+static int   g_panelCategory  = 0;
+static int   g_panelInitialCategory = -1;   // PANEL_CATEGORY read from ini (-1 = auto)
+static char  g_schedules[MAX_SCHEDULES][5];
+static int   g_scheduleCount  = 0;
+static char  g_selectedSchedule[5] = "";
+
+// Convert UTF-8 to ANSI (CP932/CP_ACP). On failure dst is left untouched.
+static bool Utf8ToAnsi(const char* src, char* dst, int cbDst)
+{
+    wchar_t wname[256];
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, src, -1, wname,
+                            (int)(sizeof(wname) / sizeof(wname[0]))) <= 0)
+        return false;
+    return WideCharToMultiByte(CP_ACP, 0, wname, -1, dst, cbDst, NULL, NULL) > 0;
+}
 
 // -----------------------------------------------------------------------------
 // Small utilities
@@ -401,6 +443,25 @@ DATHEAD* FFXIFile::FindChunk(DWORD id, int type)
         if (next == 0) return NULL;
         p += next * 16;
         if (p >= pdat + dwSize) return NULL;
+    }
+    return NULL;
+}
+
+// Search primary DAT first, then the shared ROM\0\0.DAT for missing chunks
+// (e.g. 2801 ケアル's mdam sub-effect).
+static DATHEAD* FindChunkFallback(FFXIFile* primary, DWORD id, int type, FFXIFile** usedFile)
+{
+    if (usedFile) *usedFile = primary;
+    if (primary) {
+        DATHEAD* h = primary->FindChunk(id, type);
+        if (h) return h;
+    }
+    if (g_sharedReady && primary != &g_sharedFile) {
+        DATHEAD* h = g_sharedFile.FindChunk(id, type);
+        if (h) {
+            if (usedFile) *usedFile = &g_sharedFile;
+            return h;
+        }
     }
     return NULL;
 }
@@ -1121,11 +1182,33 @@ int WaveBufferPCM::SaveWaveData(HANDLE hFile)       // 0x402AF0
 // =============================================================================
 // Texture cache / effect element classes
 // =============================================================================
+BOOL RegisterTextureChunk(BYTE* payload);
+
 static IDirect3DTexture9* FindCachedTexture(const void* id16)
 {
     for (int i = 0; i < g_texCount; i++) {
         if (memcmp(id16, g_texCache[i].id, 16) == 0)
             return g_texCache[i].pTex;
+    }
+    // Lazy fallback: image chunks from the shared DAT (e.g. hit effects).
+    if (g_sharedReady && g_sharedFile.pdat && g_sharedFile.dwSize >= 16) {
+        BYTE* pdat = g_sharedFile.pdat;
+        BYTE* end = pdat + g_sharedFile.dwSize;
+        BYTE* p = pdat;
+        while (p + 16 <= end) {
+            DWORD flags = *(DWORD*)(p + 4);
+            if ((flags & 0x7f) == 0x20 && memcmp((BYTE*)p + 0x11, id16, 16) == 0) {
+                int before = g_texCount;
+                if (RegisterTextureChunk(p + 0x10) && g_texCount > before)
+                    return g_texCache[g_texCount - 1].pTex;
+                break;
+            }
+            DWORD nxt = (flags >> 7) & 0x7ffff;
+            if (nxt == 0) break;
+            BYTE* p2 = p + nxt * 16;
+            if (p2 <= p || p2 >= end) break;
+            p = p2;
+        }
     }
     return NULL;
 }
@@ -1563,34 +1646,114 @@ static BOOL FindMainChunk(Effect* e, FFXIFile* file, DWORD id)
     BYTE* p = file->pdat;
     DWORD flags = *(DWORD*)(p + 4);
     DWORD next = (flags >> 7) & 0x7ffff;
-    if (next == 0 || file->dwSize < next * 16 || (flags & 0x7f) != 1) return FALSE;
-
-    file->pData = p;
-    while (true) {
-        DWORD chunkFlags = *(DWORD*)(p + 4);
-        DWORD chunkId = *(DWORD*)p;
-        if ((chunkFlags & 0x7f) == 7 && chunkId == id) {
-            e->file = file;
-            return SetupMainChunk(e, p);
+    if (next != 0 && file->dwSize >= next * 16 && (flags & 0x7f) == 1) {
+        file->pData = p;
+        while (true) {
+            DWORD chunkFlags = *(DWORD*)(p + 4);
+            DWORD chunkId = *(DWORD*)p;
+            if ((chunkFlags & 0x7f) == 7 && chunkId == id) {
+                e->file = file;
+                return SetupMainChunk(e, p);
+            }
+            if (!file->pData) break;
+            DWORD nxt = (*(DWORD*)(file->pData + 4) >> 7) & 0x7ffff;
+            if (nxt == 0) break;
+            BYTE* p2 = file->pData + nxt * 16;
+            if (p2 >= file->pdat + file->dwSize) break;
+            file->pData = p2;
+            p = p2;
         }
-        if (!file->pData) return FALSE;
-        DWORD nxt = (*(DWORD*)(file->pData + 4) >> 7) & 0x7ffff;
-        if (nxt == 0) return FALSE;
-        BYTE* p2 = file->pData + nxt * 16;
-        if (p2 >= file->pdat + file->dwSize) return FALSE;
-        file->pData = p2;
-        p = p2;
     }
+    if (g_sharedReady && file != &g_sharedFile) {
+        DATHEAD* sub = g_sharedFile.FindChunk(id, 7);
+        if (sub) {
+            e->file = &g_sharedFile;
+            return SetupMainChunk(e, (BYTE*)sub);
+        }
+    }
+    return FALSE;
 }
 
 // 0x403B90
 static void SpawnSubEffect(Effect* e, int param, int id)
 {
     (void)param;
+    if (!e || e->subCount >= MAX_EFFECT_CHILDREN) return;
     Effect* sub = new Effect();
     ZeroMemory(sub, sizeof(Effect));
     e->subEffects[e->subCount++] = sub;
     FindMainChunk(sub, e->file, (DWORD)id);
+}
+
+// Enumerate all type-7 timeline chunks in the loaded DAT as selectable
+// schedules (AltanaView-style; names vary: main, mai0, sub0, tgt0, ...).
+static bool IsTargetScheduleName(const char* nm)
+{
+    return strncmp(nm, "tgt", 3) == 0 || strncmp(nm, "trg", 3) == 0 ||
+           strncmp(nm, "trs", 3) == 0 || strncmp(nm, "tar", 3) == 0;
+}
+
+static void EnumerateSchedules(FFXIFile* file)
+{
+    g_scheduleCount = 0;
+    if (!file || !file->pdat || file->dwSize < 16) return;
+    BYTE* pdat = file->pdat;
+    BYTE* end  = pdat + file->dwSize;
+    BYTE* p = pdat;
+    while (p + 16 <= end) {
+        DWORD flags = *(DWORD*)(p + 4);
+        if ((flags & 0x7f) == 7) {
+            const char* nm = (const char*)p;
+            bool dup = false;
+            for (int i = 0; i < g_scheduleCount; i++) {
+                if (memcmp(g_schedules[i], nm, 4) == 0) { dup = true; break; }
+            }
+            if (!dup && g_scheduleCount < MAX_SCHEDULES) {
+                memcpy(g_schedules[g_scheduleCount], nm, 4);
+                g_schedules[g_scheduleCount][4] = '\0';
+                g_scheduleCount++;
+            }
+        }
+        DWORD nxt = (flags >> 7) & 0x7ffff;
+        if (nxt == 0) break;
+        BYTE* p2 = p + nxt * 16;
+        if (p2 <= p || p2 >= end) break;
+        p = p2;
+    }
+}
+
+static void ChooseDefaultSchedule(void)
+{
+    bool found = false;
+    if (g_selectedSchedule[0] != '\0') {
+        for (int i = 0; i < g_scheduleCount; i++) {
+            if (memcmp(g_schedules[i], g_selectedSchedule, 4) == 0) { found = true; break; }
+        }
+    }
+    if (found) return;
+    g_selectedSchedule[0] = '\0';
+    if (g_scheduleCount == 0) return;
+    int pick = -1;
+    for (int i = 0; i < g_scheduleCount && pick < 0; i++)
+        if (IsTargetScheduleName(g_schedules[i])) pick = i;
+    for (int i = 0; i < g_scheduleCount && pick < 0; i++)
+        if (memcmp(g_schedules[i], "main", 4) == 0) pick = i;
+    if (pick < 0) pick = 0;
+    lstrcpynA(g_selectedSchedule, g_schedules[pick], 5);
+}
+
+static void RefreshScheduleCombo(void)
+{
+    if (!g_hwndSchedule) return;
+    g_panelUpdating = true;
+    SendMessageA(g_hwndSchedule, CB_RESETCONTENT, 0, 0);
+    int sel = 0;
+    for (int i = 0; i < g_scheduleCount; i++) {
+        SendMessageA(g_hwndSchedule, CB_ADDSTRING, 0, (LPARAM)g_schedules[i]);
+        if (memcmp(g_schedules[i], g_selectedSchedule, 4) == 0) sel = i;
+    }
+    if (g_scheduleCount > 0) SendMessageA(g_hwndSchedule, CB_SETCURSEL, (WPARAM)sel, 0);
+    g_panelUpdating = false;
 }
 
 // 0x403790: load sound .spw for the sound element
@@ -1615,15 +1778,17 @@ static BOOL ParseSoundElement(SoundElement* s, FFXIFile* file, int id)
     DWORD flags = *(DWORD*)(file->pdat + 4);
     if (((flags & 0x7f) != 1) || (((flags >> 7) & 0x7ffff) == 0) ||
         (((flags >> 7) & 0x7ffff) * 16 > file->dwSize)) return FALSE;
-    DATHEAD* chunk = file->FindChunk((DWORD)id, 0x3d);
+    FFXIFile* used = NULL;
+    DATHEAD* chunk = FindChunkFallback(file, (DWORD)id, 0x3d, &used);
     if (!chunk) return FALSE;
-    s->file = file;
+    s->file = used ? used : file;
     return InitSoundElement(s, (BYTE*)chunk);
 }
 
 // 0x403BE0
 static void SpawnSoundElement(Effect* e, int maxTime, int id)
 {
+    if (!e || e->soundCount >= MAX_EFFECT_CHILDREN) return;
     SoundElement* s = new SoundElement();
     ZeroMemory(s, sizeof(SoundElement));
     s->maxTime = maxTime;
@@ -1677,42 +1842,44 @@ static BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk)
             int kind = (int)rec[0x21];
             DATHEAD* sub = NULL;
             if (kind == 0x0b) {
-                sub = g->file->FindChunk(*(DWORD*)(rec + 0x0c), 0x1f);
+                sub = FindChunkFallback(g->file, *(DWORD*)(rec + 0x0c), 0x1f, NULL);
                 if (sub) {
                     EffectElementA* el = new EffectElementA();
                     g->element = el;
                     el->Setup((BYTE*)sub);
                 }
             } else if (kind == 0x0e) {
-                sub = g->file->FindChunk(*(DWORD*)(rec + 0x0c), 0x21);
+                sub = FindChunkFallback(g->file, *(DWORD*)(rec + 0x0c), 0x21, NULL);
                 if (sub) {
                     EffectElementB* el = new EffectElementB();
                     g->element = el;
                     el->Setup((BYTE*)sub);
                 }
             } else if (kind == 0x1d) {
-                sub = g->file->FindChunk(*(DWORD*)(rec + 0x0c), 0x25);
+                sub = FindChunkFallback(g->file, *(DWORD*)(rec + 0x0c), 0x25, NULL);
                 if (sub) {
                     EffectElementC* el = new EffectElementC();
                     g->element = el;
                     el->Setup((BYTE*)sub);
                 }
             }
-            if (!g->element) {
+            // kind 0x3d: sound-group entry (e.g. 2944 ファイア gs00); the
+            // referenced type-0x3d chunk is played by CreateEffectGroup().
+            if (!g->element && kind != 0x3d) {
                 DebugPrintf("not found ID:%4.4s %02X %02X :: %d %d %d",
                     (char*)(rec + 0x0c), rec[0x20], rec[0x21],
                     *(short*)(rec + 4), *(short*)(rec + 6), *(short*)(rec + 8));
                 LogAppend("%4.4s: not found ID:%4.4s %02X %02X :: %d %d %d\r\n",
                     (char*)g->chunk, (char*)(rec + 0x0c), rec[0x20], rec[0x21],
                     *(short*)(rec + 4), *(short*)(rec + 6), *(short*)(rec + 8));
-            } else {
+            } else if (g->element) {
                 DebugPrintf("    found ID:%4.4s %02X %02X :: %d %d %d",
                     (char*)(rec + 0x0c), rec[0x20], rec[0x21],
                     *(short*)(rec + 4), *(short*)(rec + 6), *(short*)(rec + 8));
             }
             g->particleLife = (int)*(WORD*)(rec + 0x22);
         } else if ((type >= 0x21 && type <= 0x2f) || (type >= 0x33 && type <= 0x36) || type == 0x39) {
-            DATHEAD* sub = g->file->FindChunk(*(DWORD*)(p + 8), 0x19);
+            DATHEAD* sub = FindChunkFallback(g->file, *(DWORD*)(p + 8), 0x19, NULL);
             if (sub) g->table5[type] = (BYTE*)sub + 0x10;
         }
 
@@ -1769,9 +1936,10 @@ static BOOL LoadEffectGroup(EffectGroup* g, FFXIFile* file, int id)
     DWORD flags = *(DWORD*)(file->pdat + 4);
     if (((flags & 0x7f) != 1) || (((flags >> 7) & 0x7ffff) == 0) ||
         (((flags >> 7) & 0x7ffff) * 16 > file->dwSize)) return FALSE;
-    DATHEAD* chunk = file->FindChunk((DWORD)id, 5);
+    FFXIFile* used = NULL;
+    DATHEAD* chunk = FindChunkFallback(file, (DWORD)id, 5, &used);
     if (!chunk) return FALSE;
-    g->file = file;
+    g->file = used ? used : file;
     return ParseEffectGroupChunk(g, (BYTE*)chunk);
 }
 
@@ -1783,6 +1951,22 @@ static void CreateEffectGroup(Effect* e, int duration, int id)
     g->duration = duration;
     e->groups[e->groupCount++] = g;
     LoadEffectGroup(g, e->file, id);
+
+    // Groups can also carry a sound via a list2 type-1 record with kind 0x3d
+    // (e.g. 2944 ファイア gs00, 2821 ホーリー g0s0).
+    if (g->chunk && g->list2 && *g->list2 != '\0') {
+        BYTE* p = g->list2;
+        int type = (int)*p;
+        while (type != 0) {
+            if (type == 1 && p[0x21] == 0x3d) {
+                SpawnSoundElement(e, (int)*(WORD*)(p + 0x22), *(DWORD*)(p + 0x0c));
+            }
+            int step = (p[1] & 0x1f) * 4;
+            if (step <= 0) break;
+            p += step;
+            type = (int)*p;
+        }
+    }
 }
 
 // 0x403880
@@ -2117,7 +2301,10 @@ static BOOL UpdateEffectFrame(Effect* e)
                     CreateEffectGroup(e, (int)arg, *(int*)(rec + 8));
                 } else if (*rec == 3) {
                     SpawnSubEffect(e, (int)arg, *(int*)(rec + 8));
-                } else if (*rec == 0x0b) {
+                } else if (*rec == 0x0a || *rec == 0x0b || *rec == 0x4a || *rec == 0x53 || *rec == 0x60) {
+                    // Sound events with identical 0x20-byte record layout:
+                    // 0x0b in original data; 0x0a/0x4a/0x53/0x60 in newer FFXI data
+                    // (e.g. 3066 エスケプ, 4992 デジョン, 2914 バイグニス, 3310 レベルアップ, 3115 バリスタ)
                     SpawnSoundElement(e, (int)arg, *(int*)(rec + 8));
                 }
                 rec += (signed char)rec[1] * 4;
@@ -2223,6 +2410,344 @@ static void RenderFrame(void)
 }
 
 // =============================================================================
+// Effect panel (independent palette window)
+// =============================================================================
+static int LoadEffect(void);
+
+static void PositionEffectPanel(void)
+{
+    if (!g_hwndPanel || !g_hwndMain) return;
+    RECT r, pr, wa;
+    if (!GetWindowRect(g_hwndMain, &r)) return;
+    if (!GetWindowRect(g_hwndPanel, &pr)) return;
+    int w = pr.right - pr.left;
+    int h = pr.bottom - pr.top;
+    if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0)) {
+        wa.left = 0;
+        wa.top = 0;
+        wa.right = GetSystemMetrics(SM_CXSCREEN);
+        wa.bottom = GetSystemMetrics(SM_CYSCREEN);
+    }
+    int x = r.right + 8;
+    if (x + w > wa.right) x = r.left - w - 8;
+    if (x < wa.left) x = wa.left;
+    int y = r.top;
+    if (y + h > wa.bottom) y = wa.bottom - h;
+    if (y < wa.top) y = wa.top;
+    SetWindowPos(g_hwndPanel, NULL, x, y, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void PopulatePanelList(int categoryIndex)
+{
+    if (!g_hwndEffectList) return;
+    SendMessageA(g_hwndEffectList, LB_RESETCONTENT, 0, 0);
+    if (categoryIndex < 0 || categoryIndex >= g_categoryCount) return;
+    const EffectCategory* cat = &g_categories[categoryIndex];
+    for (int i = 0; i < cat->count; i++) {
+        const EffectNameEntry* e = &g_effectNames[cat->first + i];
+        char buf[128];
+        wsprintfA(buf, "%d %s", e->no, e->name);
+        SendMessageA(g_hwndEffectList, LB_ADDSTRING, 0, (LPARAM)buf);
+    }
+}
+
+static void ApplyPanelEffect(int effectNo)
+{
+    // Always reload: a different row may share the same effect number
+    // (e.g. 2967 サンダーIV / サンダーV) and its name must update the title.
+    g_effectNo = effectNo;
+    LoadEffect();
+}
+
+// Name of the entry currently selected in the panel list, if its number
+// matches effectNo. Lets duplicate numbers (e.g. 2967) show the name of the
+// chosen row in the main window title.
+static const char* PanelSelectedNameForEffect(int effectNo)
+{
+    if (!g_hwndPanel || !g_hwndEffectList) return NULL;
+    if (g_panelCategory < 0 || g_panelCategory >= g_categoryCount) return NULL;
+    const EffectCategory* cat = &g_categories[g_panelCategory];
+    if (cat->count <= 0) return NULL;
+    int sel = (int)SendMessageA(g_hwndEffectList, LB_GETCURSEL, 0, 0);
+    if (sel < 0 || sel >= cat->count) return NULL;
+    const EffectNameEntry* e = &g_effectNames[cat->first + sel];
+    if (e->no != effectNo) return NULL;
+    return e->name;
+}
+
+static void SyncPanelToCurrentEffect(void)
+{
+    if (!g_hwndPanel || !g_hwndEffectList || !g_hwndCategory) return;
+    if (g_categoryCount == 0) return;
+    // Keep the current selection if it already refers to an entry with this
+    // effect number (duplicate numbers keep the row the user picked).
+    if (g_panelCategory >= 0 && g_panelCategory < g_categoryCount) {
+        const EffectCategory* curCat = &g_categories[g_panelCategory];
+        int curSel = (int)SendMessageA(g_hwndEffectList, LB_GETCURSEL, 0, 0);
+        if (curSel >= 0 && curSel < curCat->count &&
+            g_effectNames[curCat->first + curSel].no == g_effectNo) {
+            return;
+        }
+    }
+    int foundIdx = -1;
+    for (int i = 0; i < g_effectNameCount; i++) {
+        if (g_effectNames[i].no == g_effectNo && g_effectNames[i].category >= 0) {
+            foundIdx = i;
+            break;
+        }
+    }
+    if (foundIdx < 0) {
+        g_panelUpdating = true;
+        SendMessageA(g_hwndEffectList, LB_SETCURSEL, (WPARAM)-1, 0);
+        g_panelUpdating = false;
+        return;
+    }
+    int catIdx = g_effectNames[foundIdx].category;
+    if (catIdx < 0 || catIdx >= g_categoryCount) return;
+    if (catIdx != g_panelCategory) {
+        g_panelCategory = catIdx;
+        SendMessageA(g_hwndCategory, CB_SETCURSEL, (WPARAM)g_panelCategory, 0);
+        PopulatePanelList(g_panelCategory);
+    }
+    int rel = foundIdx - g_categories[catIdx].first;
+    g_panelUpdating = true;
+    SendMessageA(g_hwndEffectList, LB_SETCURSEL, (WPARAM)rel, 0);
+    SendMessageA(g_hwndEffectList, LB_SETTOPINDEX, (WPARAM)rel, 0);
+    g_panelUpdating = false;
+}
+
+static void LayoutEffectPanel(HWND hWnd)
+{
+    if (!g_hwndCategory || !g_hwndEffectList) return;
+    RECT rc;
+    GetClientRect(hWnd, &rc);
+    int cw = rc.right - rc.left;
+    int ch = rc.bottom - rc.top;
+    if (g_hwndSchedule) MoveWindow(g_hwndSchedule, 68, 8, cw - 76, 200, TRUE);
+    MoveWindow(g_hwndCategory, 8, 34, cw - 16, 200, TRUE);
+    MoveWindow(g_hwndEffectList, 8, 70, cw - 16, ch - 78, TRUE);
+}
+
+// Read an integer from [GENERIC] of .\ffxitool.ini. Non-numeric or empty
+// values fall back to defaultValue (GetPrivateProfileIntA would return 0).
+static int ReadPanelIniInt(const char* key, int defaultValue)
+{
+    char buf[64];
+    buf[0] = '\0';
+    GetPrivateProfileStringA("GENERIC", key, "", buf, (DWORD)sizeof(buf), ".\\ffxitool.ini");
+    const char* p = buf;
+    while (*p == ' ' || *p == '\t') p++;
+    bool neg = false;
+    if (*p == '+' || *p == '-') {
+        neg = (*p == '-');
+        p++;
+    }
+    if (*p < '0' || *p > '9') return defaultValue;
+    long val = 0;
+    while (*p >= '0' && *p <= '9') {
+        val = val * 10 + (*p - '0');
+        if (val > 100000000L) return defaultValue;
+        p++;
+    }
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '\0') return defaultValue;
+    return neg ? (int)-val : (int)val;
+}
+
+static void SavePanelState(void)
+{
+    if (!g_hwndPanel) return;
+    WritePrivateProfileStringA("GENERIC", "PANEL",
+                               IsWindowVisible(g_hwndPanel) ? "1" : "0",
+                               ".\\ffxitool.ini");
+    char buf[32];
+    wsprintfA(buf, "%d", g_panelCategory);
+    WritePrivateProfileStringA("GENERIC", "PANEL_CATEGORY", buf, ".\\ffxitool.ini");
+    wsprintfA(buf, "%d", g_effectNo);
+    WritePrivateProfileStringA("GENERIC", "PANEL_EFFECT", buf, ".\\ffxitool.ini");
+}
+
+static void ToggleEffectPanel(void)
+{
+    if (!g_hwndPanel) return;
+    BOOL vis = IsWindowVisible(g_hwndPanel);
+    ShowWindow(g_hwndPanel, vis ? SW_HIDE : SW_SHOWNOACTIVATE);
+    if (!vis) PositionEffectPanel();
+    if (g_hMenuMain) {
+        CheckMenuItem(g_hMenuMain, IDM_TOGGLE_PANEL,
+                      MF_BYCOMMAND | (vis ? MF_UNCHECKED : MF_CHECKED));
+    }
+    SavePanelState();
+}
+
+static LRESULT CALLBACK PanelWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    switch (uMsg) {
+    case WM_SIZE:
+        LayoutEffectPanel(hWnd);
+        return 0;
+
+    case WM_CLOSE:
+        // Keep the palette window alive; just hide it and sync menu/ini.
+        ShowWindow(hWnd, SW_HIDE);
+        if (g_hMenuMain) {
+            CheckMenuItem(g_hMenuMain, IDM_TOGGLE_PANEL, MF_BYCOMMAND | MF_UNCHECKED);
+        }
+        SavePanelState();
+        return 0;
+
+    case WM_COMMAND: {
+        int id = LOWORD(wParam);
+        int code = HIWORD(wParam);
+        if (id == IDC_PANEL_SCHEDULE && code == CBN_SELCHANGE) {
+            if (g_panelUpdating) return 0;
+            int sel = (int)SendMessageA(g_hwndSchedule, CB_GETCURSEL, 0, 0);
+            if (sel >= 0 && sel < g_scheduleCount) {
+                lstrcpynA(g_selectedSchedule, g_schedules[sel], 5);
+                LoadEffect();
+            }
+            return 0;
+        }
+        if (id == IDC_PANEL_LIST && code == LBN_SELCHANGE) {
+            if (g_panelUpdating) return 0;
+            if (g_panelCategory >= 0 && g_panelCategory < g_categoryCount) {
+                const EffectCategory* cat = &g_categories[g_panelCategory];
+                int sel = (int)SendMessageA(g_hwndEffectList, LB_GETCURSEL, 0, 0);
+                if (sel >= 0 && sel < cat->count) {
+                    int entryIdx = cat->first + sel;
+                    ApplyPanelEffect(g_effectNames[entryIdx].no);
+                }
+            }
+            SavePanelState();
+            return 0;
+        }
+        if (id == IDC_PANEL_CATEGORY && code == CBN_SELCHANGE) {
+            if (g_panelUpdating) return 0;
+            int sel = (int)SendMessageA(g_hwndCategory, CB_GETCURSEL, 0, 0);
+            if (sel >= 0 && sel < g_categoryCount) {
+                g_panelCategory = sel;
+                g_panelUpdating = true;
+                PopulatePanelList(g_panelCategory);
+                const EffectCategory* cat = &g_categories[g_panelCategory];
+                for (int i = 0; i < cat->count; i++) {
+                    if (g_effectNames[cat->first + i].no == g_effectNo) {
+                        SendMessageA(g_hwndEffectList, LB_SETCURSEL, (WPARAM)i, 0);
+                        break;
+                    }
+                }
+                g_panelUpdating = false;
+            }
+            SavePanelState();
+            return 0;
+        }
+        return 0;
+    }
+
+    case WM_DESTROY:
+        g_hwndPanel = NULL;
+        return 0;
+
+    default:
+        return DefWindowProcA(hWnd, uMsg, wParam, lParam);
+    }
+}
+
+static void CreateEffectPanel(HINSTANCE hInstance, bool visible)
+{
+    g_hFontPanel = CreateFontA(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
+                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                               0, "MS Gothic");
+
+    RECT rc;
+    rc.left = 0; rc.top = 0; rc.right = 220; rc.bottom = 400;
+    AdjustWindowRectEx(&rc, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_TOOLWINDOW);
+
+    // Create hidden so the palette never steals foreground/focus from the main
+    // window; it is positioned first and then shown without activating.
+    g_hwndPanel = CreateWindowExA(WS_EX_TOOLWINDOW, "PalladiumPanel", "エフェクト一覧",
+                                  WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                                  CW_USEDEFAULT, CW_USEDEFAULT,
+                                  rc.right - rc.left, rc.bottom - rc.top,
+                                  g_hwndMain, NULL, hInstance, NULL);
+    if (!g_hwndPanel) return;
+
+    CreateWindowExA(0, "STATIC", "schedule",
+                    WS_CHILD | WS_VISIBLE | SS_LEFT,
+                    0, 0, 0, 0, g_hwndPanel, NULL, hInstance, NULL);
+    g_hwndSchedule = CreateWindowExA(0, "COMBOBOX", "",
+                                     WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+                                     0, 0, 0, 0, g_hwndPanel,
+                                     (HMENU)(INT_PTR)IDC_PANEL_SCHEDULE, hInstance, NULL);
+    g_hwndCategory = CreateWindowExA(0, "COMBOBOX", "",
+                                     WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+                                     0, 0, 0, 0, g_hwndPanel,
+                                     (HMENU)(INT_PTR)IDC_PANEL_CATEGORY, hInstance, NULL);
+    g_hwndEffectList = CreateWindowExA(0, "LISTBOX", "",
+                                       WS_CHILD | WS_VISIBLE | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL,
+                                       0, 0, 0, 0, g_hwndPanel,
+                                       (HMENU)(INT_PTR)IDC_PANEL_LIST, hInstance, NULL);
+
+    SendMessageA(g_hwndPanel, WM_SETFONT, (WPARAM)g_hFontPanel, FALSE);
+    if (g_hwndSchedule) SendMessageA(g_hwndSchedule, WM_SETFONT, (WPARAM)g_hFontPanel, FALSE);
+    SendMessageA(g_hwndCategory, WM_SETFONT, (WPARAM)g_hFontPanel, FALSE);
+    SendMessageA(g_hwndEffectList, WM_SETFONT, (WPARAM)g_hFontPanel, FALSE);
+    RefreshScheduleCombo();
+
+    g_panelCategory = 0;
+    if (g_categoryCount > 0) {
+        for (int i = 0; i < g_categoryCount; i++) {
+            SendMessageA(g_hwndCategory, CB_ADDSTRING, 0, (LPARAM)g_categories[i].name);
+        }
+        if (g_panelInitialCategory >= 0 && g_panelInitialCategory < g_categoryCount) {
+            g_panelCategory = g_panelInitialCategory;
+        } else {
+            for (int i = 0; i < g_effectNameCount; i++) {
+                if (g_effectNames[i].no == g_effectNo && g_effectNames[i].category >= 0) {
+                    g_panelCategory = g_effectNames[i].category;
+                    break;
+                }
+            }
+        }
+        if (g_panelCategory < 0 || g_panelCategory >= g_categoryCount) g_panelCategory = 0;
+        g_panelUpdating = true;
+        SendMessageA(g_hwndCategory, CB_SETCURSEL, (WPARAM)g_panelCategory, 0);
+        PopulatePanelList(g_panelCategory);
+        const EffectCategory* cat = &g_categories[g_panelCategory];
+        for (int i = 0; i < cat->count; i++) {
+            if (g_effectNames[cat->first + i].no == g_effectNo) {
+                SendMessageA(g_hwndEffectList, LB_SETCURSEL, (WPARAM)i, 0);
+                SendMessageA(g_hwndEffectList, LB_SETTOPINDEX, (WPARAM)i, 0);
+                break;
+            }
+        }
+        g_panelUpdating = false;
+    } else {
+        PopulatePanelList(g_panelCategory);
+    }
+    LayoutEffectPanel(g_hwndPanel);
+    PositionEffectPanel();
+    if (visible) {
+        ShowWindow(g_hwndPanel, SW_SHOWNOACTIVATE);
+    }
+    if (g_hMenuMain) {
+        CheckMenuItem(g_hMenuMain, IDM_TOGGLE_PANEL,
+                      MF_BYCOMMAND | (visible ? MF_CHECKED : MF_UNCHECKED));
+    }
+}
+
+static void CreateMainMenu(void)
+{
+    g_hMenuMain = CreateMenu();
+    HMENU hView = CreatePopupMenu();
+    AppendMenuA(hView, MF_STRING, IDM_TOGGLE_PANEL, "エフェクトパネル(&P)");
+    AppendMenuA(hView, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(hView, MF_STRING, IDM_EXIT, "終了(&X)");
+    AppendMenuA(g_hMenuMain, MF_POPUP, (UINT_PTR)hView, "表示(&V)");
+    SetMenu(g_hwndMain, g_hMenuMain);
+}
+
+// =============================================================================
 // Effect loading / window procedure / WinMain
 // =============================================================================
 
@@ -2245,6 +2770,9 @@ static int LoadEffect(void)
 
     bool loaded = g_effectFile.Load((DWORD)g_effectNo);
     if (loaded && g_effectFile.pdat && g_effectFile.dwSize) {
+        EnumerateSchedules(&g_effectFile);
+        ChooseDefaultSchedule();
+        RefreshScheduleCombo();
         BYTE* pdat = g_effectFile.pdat;
         DWORD rootFlags = *(DWORD*)(pdat + 4);
         DWORD rootNext = (rootFlags >> 7) & 0x7ffff;
@@ -2265,14 +2793,21 @@ static int LoadEffect(void)
 
             g_pEffect = new Effect();
             ZeroMemory(g_pEffect, sizeof(Effect));
-            // NOTE: FFXI stores the 4CC as little-endian DWORD "main" = 0x6E69616D
-            // (MSVC multi-character literal 'main' expands to 0x6D61696E, so use MAKEFOURCC).
-            if (FindMainChunk(g_pEffect, &g_effectFile, MAKEFOURCC('m', 'a', 'i', 'n'))) {
+            // Load the schedule selected in the palette (main / mai0 / sub0 / tgt0 ...).
+            DWORD scheduleId = MAKEFOURCC('m', 'a', 'i', 'n');
+            if (g_selectedSchedule[0] != '\0')
+                memcpy(&scheduleId, g_selectedSchedule, 4);
+            if (FindMainChunk(g_pEffect, &g_effectFile, scheduleId)) {
                 g_effectTitleName[0] = '\0';
-                for (int i = 0; i < g_effectNameCount; i++) {
-                    if (g_effectNames[i].no == g_effectNo) {
-                        lstrcpynA(g_effectTitleName, g_effectNames[i].name, sizeof(g_effectTitleName));
-                        break;
+                const char* panelName = PanelSelectedNameForEffect(g_effectNo);
+                if (panelName && panelName[0] != '\0') {
+                    lstrcpynA(g_effectTitleName, panelName, sizeof(g_effectTitleName));
+                } else {
+                    for (int i = 0; i < g_effectNameCount; i++) {
+                        if (g_effectNames[i].no == g_effectNo) {
+                            lstrcpynA(g_effectTitleName, g_effectNames[i].name, sizeof(g_effectTitleName));
+                            break;
+                        }
                     }
                 }
                 if (g_effectTitleName[0] == '\0') {
@@ -2286,6 +2821,7 @@ static int LoadEffect(void)
                           g_effectTitleName, g_effectNo,
                           g_effectFile.filename + dirLen, FFXITOOL_VERSION);
                 SetWindowTextA(g_hwndMain, title);
+                SyncPanelToCurrentEffect();
                 return 1;
             }
             FreeEffect(g_pEffect);
@@ -2297,6 +2833,7 @@ static int LoadEffect(void)
             wsprintfA(title, "FFXITool5 [%d] %s %s",
                       g_effectNo, g_effectFile.filename + dirLen, FFXITOOL_VERSION);
             SetWindowTextA(g_hwndMain, title);
+            SyncPanelToCurrentEffect();
             return 0;
         }
     }
@@ -2304,6 +2841,7 @@ static int LoadEffect(void)
     char title[512];
     wsprintfA(title, "FFXITool5 [%d] %s %s", g_effectNo, "", FFXITOOL_VERSION);
     SetWindowTextA(g_hwndMain, title);
+    SyncPanelToCurrentEffect();
     return 0;
 }
 
@@ -2348,7 +2886,15 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
         default: return 0;
         }
 
+    case WM_MOVE:
+        if (g_hwndPanel && IsWindowVisible(g_hwndPanel)) PositionEffectPanel();
+        return 0;
+
     case WM_DESTROY:
+        if (g_hwndPanel) {
+            DestroyWindow(g_hwndPanel);
+            g_hwndPanel = NULL;
+        }
         PostQuitMessage(0);
         return 0;
 
@@ -2358,8 +2904,18 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     case WM_CREATE:
         return 0;
 
-    case WM_COMMAND:
+    case WM_COMMAND: {
+        int id = LOWORD(wParam);
+        if (id == IDM_TOGGLE_PANEL) {
+            ToggleEffectPanel();
+            return 0;
+        }
+        if (id == IDM_EXIT) {
+            PostMessageA(hWnd, WM_CLOSE, 0, 0);
+            return 0;
+        }
         return 0;
+    }
 
     default:
         return DefWindowProcA(hWnd, uMsg, wParam, lParam);
@@ -2373,6 +2929,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     (void)lpCmdLine;
 
     InitFFXIDataFolder();
+    // Shared common effect chunks (ROM\0\0.DAT): fallback for mdam / hit* / etc.
+    g_sharedReady = g_sharedFile.Load(0);
 
     HFONT hFont = CreateFontA(0x0c, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x30, "Arial");
 
@@ -2390,6 +2948,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         ExitProcess(1);
     }
 
+    WNDCLASSA wcPanel;
+    ZeroMemory(&wcPanel, sizeof(wcPanel));
+    wcPanel.lpfnWndProc   = PanelWndProc;
+    wcPanel.hInstance     = hInstance;
+    wcPanel.hCursor       = LoadCursorA(NULL, IDC_ARROW);
+    wcPanel.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wcPanel.lpszClassName = "PalladiumPanel";
+    RegisterClassA(&wcPanel);
+
     g_hwndMain = CreateWindowExA(0, "Palladium", "FFXIエフェクトビュア",
                                  WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                  0x280, 0x1e0, NULL, NULL, hInstance, NULL);
@@ -2398,6 +2965,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     if (!g_hwndMain) {
         return (int)msg.wParam;
     }
+
+    CreateMainMenu();
 
     if (InitD3D(g_hwndMain)) {
         g_bD3DReady = 1;
@@ -2434,11 +3003,36 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     if (fp) {
         char line[256];
         bool inEffectInfo = false;
+        int currentCategory = -1;
         while (fgets(line, 0xff, fp)) {
             char* p = line;
             if ((unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF)
                 p += 3; // UTF-8 BOM
-            if (p[0] == '/') continue;
+            if (p[0] == '/') {
+                // Inside *EFFECT INFO, "//name" without a comma is a category
+                // heading. Other comment lines (e.g. "//2910,br_s") are ignored.
+                if (inEffectInfo && p[1] == '/') {
+                    char rest[256];
+                    lstrcpynA(rest, p + 2, (int)sizeof(rest));
+                    for (char* q = rest; *q; q++) {
+                        if (*q == '\r' || *q == '\n') { *q = '\0'; break; }
+                    }
+                    if (rest[0] != '\0' && strchr(rest, ',') == NULL &&
+                        g_categoryCount < MAX_EFFECT_CATEGORIES) {
+                        EffectCategory* cat = &g_categories[g_categoryCount];
+                        cat->first = g_effectNameCount;
+                        cat->count = 0;
+                        char converted[256];
+                        const char* stored = rest;
+                        if (Utf8ToAnsi(rest, converted, (int)sizeof(converted)))
+                            stored = converted;
+                        lstrcpynA(cat->name, stored, 64);
+                        currentCategory = g_categoryCount;
+                        g_categoryCount++;
+                    }
+                }
+                continue;
+            }
             if (p[0] == '*') {
                 inEffectInfo = (strncmp(p + 1, "EFFECT INFO", 11) == 0);
             } else if (inEffectInfo) {
@@ -2453,14 +3047,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                         g_effectNames[g_effectNameCount].no = (int)no;
                         char converted[256];
                         const char* stored = name;
-                        wchar_t wname[256];
-                        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, wname,
-                                                (int)(sizeof(wname) / sizeof(wname[0]))) > 0 &&
-                            WideCharToMultiByte(CP_ACP, 0, wname, -1, converted, (int)sizeof(converted),
-                                                NULL, NULL) > 0) {
+                        if (Utf8ToAnsi(name, converted, (int)sizeof(converted)))
                             stored = converted;
-                        }
                         lstrcpynA(g_effectNames[g_effectNameCount].name, stored, 64);
+                        g_effectNames[g_effectNameCount].category = currentCategory;
+                        if (currentCategory >= 0)
+                            g_categories[currentCategory].count++;
                         g_effectNameCount++;
                     }
                 }
@@ -2469,7 +3061,26 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         fclose(fp);
     }
 
+    // ---- restore panel state from .\ffxitool.ini ----
+    int iniVisible = ReadPanelIniInt("PANEL", 1);
+    int iniCat = ReadPanelIniInt("PANEL_CATEGORY", -1);
+    int iniEffect = ReadPanelIniInt("PANEL_EFFECT", 0);
+    if (iniEffect > 0) {
+        for (int i = 0; i < g_effectNameCount; i++) {
+            if (g_effectNames[i].no == iniEffect && g_effectNames[i].category >= 0) {
+                g_effectNo = iniEffect;
+                break;
+            }
+        }
+    }
+    g_panelInitialCategory = (iniCat >= 0 && iniCat < g_categoryCount) ? iniCat : -1;
+
+    // Load the effect before creating the panel: SyncPanelToCurrentEffect is a
+    // no-op while the panel does not exist, so the saved PANEL_CATEGORY restored
+    // by CreateEffectPanel is not overridden when the effect lives in another
+    // category.
     LoadEffect();
+    CreateEffectPanel(hInstance, iniVisible != 0);
 
     DWORD dwTime = timeGetTime();
     while (true) {
@@ -2510,6 +3121,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         g_pFont = NULL;
     }
     DeleteObject(hFont);
+    if (g_hFontPanel) {
+        DeleteObject(g_hFontPanel);
+        g_hFontPanel = NULL;
+    }
     CleanUpD3D();
     CleanUpDS();
     return (int)msg.wParam;

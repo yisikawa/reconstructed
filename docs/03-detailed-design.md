@@ -478,7 +478,8 @@ return TRUE;
       - kind `0x0B` → `FindChunk(id, 0x1F)` → **EffectElementA**（ctor `0x403C40`, vtable `0x430204`）
       - kind `0x0E` → `FindChunk(id, 0x21)` → **EffectElementB**（ctor `0x402F60`, vtable `0x4301DC`）
       - kind `0x1D` → `FindChunk(id, 0x25)` → **EffectElementC**（インライン ctor, vtable `0x4301EC`）
-    - 参照チャンク未検出時はデバッグログ追記、`element` は設定されない
+      - kind `0x3D` → 描画エレメントではなくサウンド参照。`CreateEffectGroup()` が `FindChunk(id, 0x3D)` でサウンドチャンクを取得し `SpawnSoundElement(e, rec+0x22, id)` を呼ぶ
+    - 参照チャンク未検出時はデバッグログ追記、`element` は設定されない（kind `0x3D` は対象外）
     - **現行再構築ソースは `0x0B → EffectElementC`、`0x1D → EffectElementA` と逆転しており
       要修正（描画未達の直接原因候補）**
   - `list2` の type `0x21〜0x2F` / `0x33〜0x36` / `0x39`:
@@ -506,6 +507,7 @@ g = new EffectGroup(); ZeroMemory(g, sizeof(EffectGroup));
 g->duration = duration;
 e->groups[e->groupCount++] = g;
 LoadEffectGroup(g, e->file, id);
+// 再構築版: list2 の type 1 / kind 0x3D レコードをサウンドとして SpawnSoundElement する
 ```
 
 #### `SpawnSubEffect(e, param, id)` (0x403B90)
@@ -755,7 +757,7 @@ if (rec && *rec != 0) {                       // ループではなく if
             if (*rec == 0) break;
             if (*rec == 2)       CreateEffectGroup(e, arg, *(int*)(rec+8));
             else if (*rec == 3)  SpawnSubEffect(e, arg, *(int*)(rec+8));
-            else if (*rec == 0x0b) SpawnSoundElement(e, arg, *(int*)(rec+8));
+            else if (*rec == 0x0a || *rec == 0x0b || *rec == 0x4a || *rec == 0x53 || *rec == 0x60) SpawnSoundElement(e, arg, *(int*)(rec+8));
             rec += (signed char)rec[1] * 4;  // 元: MOVSX。再構築版は unsigned char
             e->timeline = rec;
             e->eventTime += delta;

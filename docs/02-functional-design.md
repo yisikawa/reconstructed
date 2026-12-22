@@ -313,7 +313,7 @@
   - `if (*timeline != 0)`（ループではない）:
     - `delta = *(short*)(rec+4)`, `arg = *(short*)(rec+6)`
     - `eventTime <= frame` の間:
-      - byte0: 2=グループ生成、3=サブエフェクト生成、0x0B=サウンド生成
+      - byte0: 2=グループ生成、3=サブエフェクト生成、0x0A/0x0B/0x4A/0x53/0x60=サウンド生成（0x0A/0x4A/0x53/0x60 は新しいデータ形式で同じレコード構造）
       - byte1: **符号付き char** をそのまま ×4（`(signed char)rec[1] * 4`）。
         サブチャンクリストの `(byte1 & 0x1f)*4` とは別物
       - short +4: 時間加算値、short +6: 引数（duration / maxTime）、dword +8: ID / 4CC
