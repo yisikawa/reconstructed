@@ -146,8 +146,6 @@ struct FFXIFile
 };
 
 static FFXIFile g_effectFile;           // 0x49e428
-static FFXIFile g_sharedFile;           // ROM\0\0.DAT (shared common effect chunks)
-static bool     g_sharedReady = false;
 
 // -----------------------------------------------------------------------------
 // Effect / particle data structures (see REPORT.md)
@@ -443,25 +441,6 @@ DATHEAD* FFXIFile::FindChunk(DWORD id, int type)
         if (next == 0) return NULL;
         p += next * 16;
         if (p >= pdat + dwSize) return NULL;
-    }
-    return NULL;
-}
-
-// Search primary DAT first, then the shared ROM\0\0.DAT for missing chunks
-// (e.g. 2801 ケアル's mdam sub-effect).
-static DATHEAD* FindChunkFallback(FFXIFile* primary, DWORD id, int type, FFXIFile** usedFile)
-{
-    if (usedFile) *usedFile = primary;
-    if (primary) {
-        DATHEAD* h = primary->FindChunk(id, type);
-        if (h) return h;
-    }
-    if (g_sharedReady && primary != &g_sharedFile) {
-        DATHEAD* h = g_sharedFile.FindChunk(id, type);
-        if (h) {
-            if (usedFile) *usedFile = &g_sharedFile;
-            return h;
-        }
     }
     return NULL;
 }
@@ -1190,26 +1169,6 @@ static IDirect3DTexture9* FindCachedTexture(const void* id16)
         if (memcmp(id16, g_texCache[i].id, 16) == 0)
             return g_texCache[i].pTex;
     }
-    // Lazy fallback: image chunks from the shared DAT (e.g. hit effects).
-    if (g_sharedReady && g_sharedFile.pdat && g_sharedFile.dwSize >= 16) {
-        BYTE* pdat = g_sharedFile.pdat;
-        BYTE* end = pdat + g_sharedFile.dwSize;
-        BYTE* p = pdat;
-        while (p + 16 <= end) {
-            DWORD flags = *(DWORD*)(p + 4);
-            if ((flags & 0x7f) == 0x20 && memcmp((BYTE*)p + 0x11, id16, 16) == 0) {
-                int before = g_texCount;
-                if (RegisterTextureChunk(p + 0x10) && g_texCount > before)
-                    return g_texCache[g_texCount - 1].pTex;
-                break;
-            }
-            DWORD nxt = (flags >> 7) & 0x7ffff;
-            if (nxt == 0) break;
-            BYTE* p2 = p + nxt * 16;
-            if (p2 <= p || p2 >= end) break;
-            p = p2;
-        }
-    }
     return NULL;
 }
 
@@ -1646,32 +1605,24 @@ static BOOL FindMainChunk(Effect* e, FFXIFile* file, DWORD id)
     BYTE* p = file->pdat;
     DWORD flags = *(DWORD*)(p + 4);
     DWORD next = (flags >> 7) & 0x7ffff;
-    if (next != 0 && file->dwSize >= next * 16 && (flags & 0x7f) == 1) {
-        file->pData = p;
-        while (true) {
-            DWORD chunkFlags = *(DWORD*)(p + 4);
-            DWORD chunkId = *(DWORD*)p;
-            if ((chunkFlags & 0x7f) == 7 && chunkId == id) {
-                e->file = file;
-                return SetupMainChunk(e, p);
-            }
-            if (!file->pData) break;
-            DWORD nxt = (*(DWORD*)(file->pData + 4) >> 7) & 0x7ffff;
-            if (nxt == 0) break;
-            BYTE* p2 = file->pData + nxt * 16;
-            if (p2 >= file->pdat + file->dwSize) break;
-            file->pData = p2;
-            p = p2;
+    if (next == 0 || file->dwSize < next * 16 || (flags & 0x7f) != 1) return FALSE;
+
+    file->pData = p;
+    while (true) {
+        DWORD chunkFlags = *(DWORD*)(p + 4);
+        DWORD chunkId = *(DWORD*)p;
+        if ((chunkFlags & 0x7f) == 7 && chunkId == id) {
+            e->file = file;
+            return SetupMainChunk(e, p);
         }
+        if (!file->pData) return FALSE;
+        DWORD nxt = (*(DWORD*)(file->pData + 4) >> 7) & 0x7ffff;
+        if (nxt == 0) return FALSE;
+        BYTE* p2 = file->pData + nxt * 16;
+        if (p2 >= file->pdat + file->dwSize) return FALSE;
+        file->pData = p2;
+        p = p2;
     }
-    if (g_sharedReady && file != &g_sharedFile) {
-        DATHEAD* sub = g_sharedFile.FindChunk(id, 7);
-        if (sub) {
-            e->file = &g_sharedFile;
-            return SetupMainChunk(e, (BYTE*)sub);
-        }
-    }
-    return FALSE;
 }
 
 // 0x403B90
@@ -1778,10 +1729,9 @@ static BOOL ParseSoundElement(SoundElement* s, FFXIFile* file, int id)
     DWORD flags = *(DWORD*)(file->pdat + 4);
     if (((flags & 0x7f) != 1) || (((flags >> 7) & 0x7ffff) == 0) ||
         (((flags >> 7) & 0x7ffff) * 16 > file->dwSize)) return FALSE;
-    FFXIFile* used = NULL;
-    DATHEAD* chunk = FindChunkFallback(file, (DWORD)id, 0x3d, &used);
+    DATHEAD* chunk = file->FindChunk((DWORD)id, 0x3d);
     if (!chunk) return FALSE;
-    s->file = used ? used : file;
+    s->file = file;
     return InitSoundElement(s, (BYTE*)chunk);
 }
 
@@ -1842,21 +1792,21 @@ static BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk)
             int kind = (int)rec[0x21];
             DATHEAD* sub = NULL;
             if (kind == 0x0b) {
-                sub = FindChunkFallback(g->file, *(DWORD*)(rec + 0x0c), 0x1f, NULL);
+                sub = g->file->FindChunk(*(DWORD*)(rec + 0x0c), 0x1f);
                 if (sub) {
                     EffectElementA* el = new EffectElementA();
                     g->element = el;
                     el->Setup((BYTE*)sub);
                 }
             } else if (kind == 0x0e) {
-                sub = FindChunkFallback(g->file, *(DWORD*)(rec + 0x0c), 0x21, NULL);
+                sub = g->file->FindChunk(*(DWORD*)(rec + 0x0c), 0x21);
                 if (sub) {
                     EffectElementB* el = new EffectElementB();
                     g->element = el;
                     el->Setup((BYTE*)sub);
                 }
             } else if (kind == 0x1d) {
-                sub = FindChunkFallback(g->file, *(DWORD*)(rec + 0x0c), 0x25, NULL);
+                sub = g->file->FindChunk(*(DWORD*)(rec + 0x0c), 0x25);
                 if (sub) {
                     EffectElementC* el = new EffectElementC();
                     g->element = el;
@@ -1879,7 +1829,7 @@ static BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk)
             }
             g->particleLife = (int)*(WORD*)(rec + 0x22);
         } else if ((type >= 0x21 && type <= 0x2f) || (type >= 0x33 && type <= 0x36) || type == 0x39) {
-            DATHEAD* sub = FindChunkFallback(g->file, *(DWORD*)(p + 8), 0x19, NULL);
+            DATHEAD* sub = g->file->FindChunk(*(DWORD*)(p + 8), 0x19);
             if (sub) g->table5[type] = (BYTE*)sub + 0x10;
         }
 
@@ -1936,10 +1886,9 @@ static BOOL LoadEffectGroup(EffectGroup* g, FFXIFile* file, int id)
     DWORD flags = *(DWORD*)(file->pdat + 4);
     if (((flags & 0x7f) != 1) || (((flags >> 7) & 0x7ffff) == 0) ||
         (((flags >> 7) & 0x7ffff) * 16 > file->dwSize)) return FALSE;
-    FFXIFile* used = NULL;
-    DATHEAD* chunk = FindChunkFallback(file, (DWORD)id, 5, &used);
+    DATHEAD* chunk = file->FindChunk((DWORD)id, 5);
     if (!chunk) return FALSE;
-    g->file = used ? used : file;
+    g->file = file;
     return ParseEffectGroupChunk(g, (BYTE*)chunk);
 }
 
@@ -2929,8 +2878,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     (void)lpCmdLine;
 
     InitFFXIDataFolder();
-    // Shared common effect chunks (ROM\0\0.DAT): fallback for mdam / hit* / etc.
-    g_sharedReady = g_sharedFile.Load(0);
 
     HFONT hFont = CreateFontA(0x0c, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x30, "Arial");
 
