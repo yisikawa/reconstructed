@@ -1,0 +1,209 @@
+#include "palladium.h"
+
+LPDIRECT3D9         g_pD3D       = NULL;
+LPDIRECT3DDEVICE9   g_pD3DDevice = NULL;
+BOOL                g_bSetupOK   = FALSE;
+BOOL                g_bD3DReady  = FALSE;
+ID3DXFont*          g_pFont      = NULL;
+D3DCAPS9            g_d3dCaps;
+TexCacheEntry       g_texCache[MAX_TEXTURES];
+int                 g_texCount   = 0;
+
+// -----------------------------------------------------------------------------
+// Direct3D 9 helpers (ported from old_src/ffxidx3d.cpp:
+// CreatTex / InitD3D / CleanUpD3D)
+// -----------------------------------------------------------------------------
+IDirect3DTexture9* CreatTex(LPSTR dat)
+{
+    IDirect3DTexture9* pTex = NULL;
+    UINT xx = *(UINT*)(dat + 4);
+    UINT yy = *(UINT*)(dat + 8);
+    D3DLOCKED_RECT rc;
+    HRESULT hr;
+
+    if (*(DWORD*)(dat + 0x28) == 'DXT3') {
+        hr = g_pD3DDevice->CreateTexture(xx, yy, 1, 0, D3DFMT_DXT3, D3DPOOL_MANAGED, &pTex, NULL);
+        if (hr != D3D_OK) return NULL;
+        hr = pTex->LockRect(0, &rc, NULL, 0);
+        if (hr == D3D_OK) {
+            CopyMemory(rc.pBits, dat + 0x28 + 12, (xx / 4) * (yy / 4) * 16);
+            pTex->UnlockRect(0);
+        }
+        return pTex;
+    }
+
+    if (*(DWORD*)(dat + 0x28) == 'DXT1') {
+        hr = g_pD3DDevice->CreateTexture(xx, yy, 1, 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &pTex, NULL);
+        if (hr != D3D_OK) return NULL;
+        hr = pTex->LockRect(0, &rc, NULL, 0);
+        if (hr == D3D_OK) {
+            CopyMemory(rc.pBits, dat + 0x28 + 12, (xx / 4) * (yy / 4) * 8);
+            pTex->UnlockRect(0);
+        }
+        return pTex;
+    }
+
+    hr = g_pD3DDevice->CreateTexture(xx, yy, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &pTex, NULL);
+    if (hr != D3D_OK) return NULL;
+    hr = pTex->LockRect(0, &rc, NULL, 0);
+    if (hr == D3D_OK) {
+        for (DWORD jy = 0; jy < yy; jy++) {
+            for (DWORD jx = 0; jx < xx; jx++) {
+                DWORD* pp  = (DWORD*)rc.pBits;
+                BYTE*  idx = (BYTE*)(dat + 0x28 + 0x400);
+                DWORD* pal = (DWORD*)(dat + 0x28);
+                pp[(yy - jy - 1) * xx + jx] = pal[idx[jy * xx + jx]];
+            }
+        }
+        pTex->UnlockRect(0);
+    }
+    return pTex;
+}
+
+BOOL InitD3D(HWND hwnd)
+{
+    if (g_bSetupOK) return TRUE;
+    if (g_pD3D) return FALSE;
+
+    g_pD3D = Direct3DCreate9(D3D_SDK_VERSION);
+    if (!g_pD3D) return FALSE;
+
+    D3DDISPLAYMODE disp_mode;
+    HRESULT hr = g_pD3D->GetAdapterDisplayMode(D3DADAPTER_DEFAULT, &disp_mode);
+    if (FAILED(hr)) {
+        g_pD3D->Release();
+        g_pD3D = NULL;
+        return FALSE;
+    }
+
+    D3DPRESENT_PARAMETERS pp;
+    ZeroMemory(&pp, sizeof(pp));
+    pp.Windowed = TRUE;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.BackBufferFormat = disp_mode.Format;
+    pp.EnableAutoDepthStencil = TRUE;
+    pp.AutoDepthStencilFormat = D3DFMT_D16;
+    pp.BackBufferCount = 1;
+    pp.hDeviceWindow = hwnd;
+
+    // Original reads/writes GENERIC/LEVEL in .\ffxitool.ini (value not used for device type)
+    UINT flgSoft = GetPrivateProfileIntA("GENERIC", "LEVEL", 1, ".\\ffxitool.ini");
+    char buff[256];
+    wsprintfA(buff, "%d", flgSoft);
+    WritePrivateProfileStringA("GENERIC", "LEVEL", buff, ".\\ffxitool.ini");
+
+    hr = g_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &g_pD3DDevice);
+    if (FAILED(hr)) {
+        hr = g_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &g_pD3DDevice);
+        if (FAILED(hr)) {
+            hr = g_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_REF, hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &g_pD3DDevice);
+            if (FAILED(hr)) {
+                g_pD3D->Release();
+                g_pD3D = NULL;
+                return FALSE;
+            }
+        }
+    }
+    g_pD3DDevice->GetDeviceCaps(&g_d3dCaps);
+    g_bSetupOK = TRUE;
+    return TRUE;
+}
+
+void CleanUpD3D(void)
+{
+    if (!g_bSetupOK) return;
+    if (g_pD3DDevice) {
+        g_pD3DDevice->Release();
+        g_pD3DDevice = NULL;
+    }
+    if (g_pD3D) {
+        g_pD3D->Release();
+        g_pD3D = NULL;
+    }
+    g_bSetupOK = FALSE;
+}
+
+// =============================================================================
+// Texture cache / effect element classes
+// =============================================================================
+IDirect3DTexture9* FindCachedTexture(const void* id16)
+{
+    for (int i = 0; i < g_texCount; i++) {
+        if (memcmp(id16, g_texCache[i].id, 16) == 0)
+            return g_texCache[i].pTex;
+    }
+    return NULL;
+}
+
+// register a DAT chunk of type 0x20 into the global texture cache.
+// Parameter is the chunk payload (chunk + 0x10): IMGINFO { BYTE flg; char id[16]; ... }
+BOOL RegisterTextureChunk(BYTE* payload)
+{
+    if (g_texCount >= MAX_TEXTURES) return FALSE;
+    TexCacheEntry& e = g_texCache[g_texCount];
+    memcpy(e.id, payload + 1, 16);
+    e.used = 0;
+    e.pTex = CreatTex((LPSTR)(payload + 0x11));
+    if (!e.pTex) return FALSE;
+    g_texCount++;
+    return TRUE;
+}
+
+// render one frame (HUD text + effect)
+void RenderFrame(void)
+{
+    if (!g_bD3DReady) return;
+
+    RECT rc;
+    GetClientRect(g_hwndMain, &rc);
+    rc.top += (rc.bottom - rc.top) / 3;
+    RECT hud = { 0, 0, 320, 480 };
+
+    BOOL haveEffect = (g_effectFile.pdat != NULL &&
+                       g_effectFile.dwSize != 0 &&
+                       g_pEffect != NULL);
+
+    if (!haveEffect) {
+        g_pD3DDevice->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff000000, 1.0f, 0);
+        g_pD3DDevice->BeginScene();
+        if (g_pFont) {
+            char msg[256];
+            lstrcpyA(msg, "この番号のエフェクトはありません。");
+            g_pFont->DrawTextA(NULL, msg, -1, &rc, DT_CENTER, 0xFFFFFFFF);
+        }
+        g_pD3DDevice->EndScene();
+        g_pD3DDevice->Present(NULL, NULL, NULL, NULL);
+        return;
+    }
+
+    D3DXVECTOR3 eye(0.0f, 0.05f, -5.0f);
+    D3DXVECTOR3 at(0.0f, 0.0f, 0.0f);
+    D3DXVECTOR3 up(0.0f, -1.0f, 0.0f);
+    D3DXMATRIX matView, matProj, matWorld;
+    D3DXMatrixLookAtLH(&matView, &eye, &at, &up);
+    g_pD3DDevice->SetTransform(D3DTS_VIEW, &matView);
+
+    D3DXMatrixPerspectiveFovLH(&matProj, 0.7853981f, 1.3333334f, 1.0f, 20.0f);
+    g_pD3DDevice->SetTransform(D3DTS_PROJECTION, &matProj);
+
+    D3DXMatrixIdentity(&matWorld);
+    g_pD3DDevice->SetTransform(D3DTS_WORLD, &matWorld);
+
+    g_pD3DDevice->LightEnable(0, FALSE);
+    g_pD3DDevice->SetRenderState((D3DRENDERSTATETYPE)0x89, 0); // D3DRS_LIGHTING
+    g_pD3DDevice->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    g_pD3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    g_pD3DDevice->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    g_pD3DDevice->SetRenderState(D3DRS_ZENABLE, FALSE);
+    g_pD3DDevice->SetRenderState(D3DRS_SHADEMODE, D3DSHADE_GOURAUD);
+    g_pD3DDevice->SetRenderState(D3DRS_ANTIALIASEDLINEENABLE, TRUE);
+
+    g_pD3DDevice->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff2a172d, 1.0f, 0);
+    g_pD3DDevice->BeginScene();
+    DrawEffectFrame(g_pEffect);
+    if (g_pFont) {
+        g_pFont->DrawTextA(NULL, g_debugLog, -1, &hud, 0, 0xFFFFFF00);
+    }
+    g_pD3DDevice->EndScene();
+    g_pD3DDevice->Present(NULL, NULL, NULL, NULL);
+}

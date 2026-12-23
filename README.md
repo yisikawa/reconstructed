@@ -1,21 +1,31 @@
-# Palladium.cpp (ffxitool5) 再構築版 — Direct3D 9 対応
+# Palladium (ffxitool5) 再構築版 — Direct3D 9 対応
 
 ## 概要
 
 `ffxitool5.exe`(Ver.8.02.05.0, 内部名 Palladium, 2008-02-05 ビルド)の Ghidra 解析結果と
 `old_src/` の共有モジュール (ffxi.cpp / ffxidx3d.cpp / Selenium.cpp) を元に、
 `Palladium.cpp` を再構築し、**Direct3D 8 → Direct3D 9** に移植したものです。
+その後、責務ごとに複数ファイルへリファクタリングしています。
 
 - 元バイナリ: Direct3D 8 (`d3d8.dll` / `d3dx8`) + DirectSound 8 (`dsound.dll`)
 - 本ソース: **Direct3D 9 (`d3d9.dll` / `d3dx9_43.dll`)** + DirectSound 8 (`dsound.dll`)
 - サウンド処理・エフェクト DAT パーサ・パーティクル処理・タイムライン処理は
-  元バイナリの関数アドレスをコメントに残しつつ、ほぼ同じ構造で再現しています。
+  ほぼ同じ構造で再現しています。
 
 ## ファイル
 
 | ファイル | 説明 |
 |---|---|
-| `Palladium.cpp` | 再構築した本体ソース(単一ファイル、共有コード含む) |
+| `palladium.h` / `effect_elements.h` / `sound.h` | 共通型・定数・クラス宣言・共有グローバル/関数プロトタイプ |
+| `palladium_main.cpp` | エントリポイント (`WinMain` / `WndProc` / `LoadEffect` / `effect.txt` 読み込み) |
+| `palladium_util.cpp` | 共通ユーティリティ (`Utf8ToAnsi` / `Rand01` / `DebugPrintf` / `LogAppend` / `MulColorARGB` / `InterpKeyframe`) |
+| `ffxi_file.cpp` | FFXI データアクセス (`FFXIFile`、VTABLE/FTABLE 解決) |
+| `d3d_gfx.cpp` | Direct3D 9 初期化・テクスチャキャッシュ・フレーム描画 |
+| `sound.cpp` | サウンド (`WaveBuffer` / ADPCM / DirectSound / `.spw` 読み込み) |
+| `effect_elements.cpp` | エレメント描画 (`EffectElementA/B/C`) |
+| `effect_data.cpp` | エフェクトデータ解析・グループ生成・スケジュール |
+| `effect_runtime.cpp` | パーティクル更新・描画・タイムライン処理 |
+| `panel.cpp` | エフェクトパネル UI |
 | `Palladium.rc` | アイコンリソース (`main` = `main3.ico`, old_src から流用) |
 | `main3.ico` | アイコン |
 | `Palladium.sln` / `Palladium.vcxproj` | Visual Studio 2022 用ソリューション / プロジェクト (Win32, Release/Debug) |
@@ -27,6 +37,7 @@
 | `tools/verify_panel.ps1` | エフェクトパネル（パレット表示・カテゴリ/一覧・即時反映・メニュー切替・メイン移動追従・`ffxitool.ini` 永続化・`k` キーとの同期）を自動検証する PowerShell スクリプト |
 | `docs/01-basic-design.md` / `02-functional-design.md` / `03-detailed-design.md` | 基本設計・機能設計・詳細設計 |
 | `docs/superpowers/plans/2026-12-22-palladium-dx9-fixes.md` (+ `.ja.md`) | 実装計画 |
+| `docs/superpowers/plans/2026-12-23-palladium-refactor.md` | リファクタリング実装計画 |
 
 ## ビルド
 
@@ -49,7 +60,7 @@ set INCLUDE=%DXSDK_DIR%Include;%INCLUDE%
 set LIB=%DXSDK_DIR%Lib\x86;%LIB%
 rc /nologo /fo Palladium.res Palladium.rc
 cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
-   Palladium.cpp Palladium.res /link /SUBSYSTEM:WINDOWS /OUT:ffxitool5_rebuilt.exe
+   palladium_main.cpp palladium_util.cpp ffxi_file.cpp d3d_gfx.cpp sound.cpp effect_elements.cpp effect_data.cpp effect_runtime.cpp panel.cpp Palladium.res /link /SUBSYSTEM:WINDOWS /OUT:ffxitool5_rebuilt.exe
 ```
 
 - `/source-charset:utf-8 /execution-charset:.932` は、UTF-8 で書かれた日本語 UI 文字列を

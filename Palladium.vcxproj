@@ -87,7 +87,20 @@
     </ResourceCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="Palladium.cpp" />
+    <ClCompile Include="palladium_main.cpp" />
+    <ClCompile Include="palladium_util.cpp" />
+    <ClCompile Include="ffxi_file.cpp" />
+    <ClCompile Include="d3d_gfx.cpp" />
+    <ClCompile Include="sound.cpp" />
+    <ClCompile Include="effect_elements.cpp" />
+    <ClCompile Include="effect_data.cpp" />
+    <ClCompile Include="effect_runtime.cpp" />
+    <ClCompile Include="panel.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="palladium.h" />
+    <ClInclude Include="effect_elements.h" />
+    <ClInclude Include="sound.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="Palladium.rc" />
