@@ -19,7 +19,7 @@
 #include "palladium.h"
 
 HWND g_hwndMain = NULL;
-int  g_effectNo = 0xB20;
+int  g_effectIndex = 0;
 EffectCategory g_categories[MAX_EFFECT_CATEGORIES];
 int g_categoryCount = 0;
 EffectNameEntry g_effectNames[4096];
@@ -30,7 +30,7 @@ char g_effectTitleName[68];
 // Effect loading / window procedure / WinMain
 // =============================================================================
 
-// load effect number g_effectNo, update window title
+// load effect at row g_effectIndex, update window title
 int LoadEffect(void)
 {
     if (g_pEffect) {
@@ -47,7 +47,19 @@ int LoadEffect(void)
     g_texCount = 0;
     g_debugLog[0] = '\0';
 
-    bool loaded = g_effectFile.Load((DWORD)g_effectNo);
+    if (g_effectIndex < 0 || g_effectIndex >= g_effectNameCount) {
+        char title[512];
+        wsprintfA(title, "FFXITool5 %s %s", "", FFXITOOL_VERSION);
+        SetWindowTextA(g_hwndMain, title);
+        SyncPanelToCurrentEffect();
+        return 0;
+    }
+
+    const EffectNameEntry* entry = &g_effectNames[g_effectIndex];
+    const char* name = PanelSelectedNameForEffect(g_effectIndex);
+    if (!name || name[0] == '\0') name = entry->name;
+
+    bool loaded = g_effectFile.LoadDirect(entry->path);
     if (loaded && g_effectFile.pdat && g_effectFile.dwSize) {
         EnumerateSchedules(&g_effectFile);
         ChooseDefaultSchedule();
@@ -77,27 +89,11 @@ int LoadEffect(void)
             if (g_selectedSchedule[0] != '\0')
                 memcpy(&scheduleId, g_selectedSchedule, 4);
             if (FindMainChunk(g_pEffect, &g_effectFile, scheduleId)) {
-                g_effectTitleName[0] = '\0';
-                const char* panelName = PanelSelectedNameForEffect(g_effectNo);
-                if (panelName && panelName[0] != '\0') {
-                    lstrcpynA(g_effectTitleName, panelName, sizeof(g_effectTitleName));
-                } else {
-                    for (int i = 0; i < g_effectNameCount; i++) {
-                        if (g_effectNames[i].no == g_effectNo) {
-                            lstrcpynA(g_effectTitleName, g_effectNames[i].name, sizeof(g_effectTitleName));
-                            break;
-                        }
-                    }
-                }
-                if (g_effectTitleName[0] == '\0') {
-                    // original fallback: first DWORD of the loaded file data
-                    memcpy(g_effectTitleName, g_effectFile.pdat, 4);
-                    g_effectTitleName[4] = '\0';
-                }
+                lstrcpynA(g_effectTitleName, name, sizeof(g_effectTitleName));
                 char title[512];
                 int dirLen = lstrlenA(g_ffxiDir);
-                wsprintfA(title, "FFXITool5 %s [%d] %s %s",
-                          g_effectTitleName, g_effectNo,
+                wsprintfA(title, "FFXITool5 %s %s %s",
+                          g_effectTitleName,
                           g_effectFile.filename + dirLen, FFXITOOL_VERSION);
                 SetWindowTextA(g_hwndMain, title);
                 SyncPanelToCurrentEffect();
@@ -109,8 +105,8 @@ int LoadEffect(void)
 
             char title[512];
             int dirLen = lstrlenA(g_ffxiDir);
-            wsprintfA(title, "FFXITool5 [%d] %s %s",
-                      g_effectNo, g_effectFile.filename + dirLen, FFXITOOL_VERSION);
+            wsprintfA(title, "FFXITool5 %s %s",
+                      g_effectFile.filename + dirLen, FFXITOOL_VERSION);
             SetWindowTextA(g_hwndMain, title);
             SyncPanelToCurrentEffect();
             return 0;
@@ -118,7 +114,7 @@ int LoadEffect(void)
     }
 
     char title[512];
-    wsprintfA(title, "FFXITool5 [%d] %s %s", g_effectNo, "", FFXITOOL_VERSION);
+    wsprintfA(title, "FFXITool5 %s %s", name, FFXITOOL_VERSION);
     SetWindowTextA(g_hwndMain, title);
     SyncPanelToCurrentEffect();
     return 0;
@@ -131,14 +127,16 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     case WM_KEYDOWN:
         if (wParam == 'k') {
             for (int i = 0; i < 1001; i++) {
-                g_effectNo++;
+                if (g_effectIndex + 1 >= g_effectNameCount) break;
+                g_effectIndex++;
                 if (LoadEffect()) return 0;
             }
             return 0;
         }
         if (wParam == 'm') {
             for (int i = 0; i < 1001; i++) {
-                g_effectNo--;
+                if (g_effectIndex - 1 < 0) break;
+                g_effectIndex--;
                 if (LoadEffect()) return 0;
             }
             return 0;
@@ -147,23 +145,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
             LoadEffect();
             return 0;
         }
-        switch (wParam) {
-        case '1': g_effectNo = 0xAF1;  LoadEffect(); return 0;
-        case '2': g_effectNo = 0xB80;  LoadEffect(); return 0;
-        case '3': g_effectNo = 0xC33;  LoadEffect(); return 0;
-        case '4': g_effectNo = 0xC60;  LoadEffect(); return 0;
-        case '5': g_effectNo = 0xCC3;  LoadEffect(); return 0;
-        case '6': g_effectNo = 0x113C; LoadEffect(); return 0;
-        case '7': g_effectNo = 0x1330; LoadEffect(); return 0;
-        case '8': g_effectNo = 0xD4E;  LoadEffect(); return 0;
-        case '9': g_effectNo = 0xC44C; LoadEffect(); return 0;
-        case '0': g_effectNo = 0xD66;  LoadEffect(); return 0;
-        case 'Q': g_effectNo = 0xBF8;  LoadEffect(); return 0;
-        case 'W': g_effectNo = 0xCED;  LoadEffect(); return 0;
-        case 'E': g_effectNo = 0x13AE; LoadEffect(); return 0;
-        case 'R': g_effectNo = 0x13F8; LoadEffect(); return 0;
-        default: return 0;
-        }
+        return 0;
 
     case WM_MOVE:
         if (g_hwndPanel && IsWindowVisible(g_hwndPanel)) PositionEffectPanel();
@@ -273,10 +255,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     UpdateWindow(g_hwndMain);
     SetFocus(g_hwndMain);
 
-    // ---- parse effect.txt (*EFFECT INFO section: "id,name") ----
-    // File is UTF-8; names are converted to ANSI (CP932) for the ANSI APIs.
-    // A legacy CP932 file is also accepted as a fallback.
-    FILE* fp = fopen(".\\effect.txt", "r");
+    // ---- parse effect list (*EFFECT INFO section) ----
+    // effect_renew.txt ("path,name") is the only list; DATs are opened by
+    // relative path. File is UTF-8; names are converted to ANSI (CP932).
+    FILE* fp = fopen(".\\effect_renew.txt", "r");
     if (fp) {
         char line[256];
         bool inEffectInfo = false;
@@ -313,25 +295,31 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
             if (p[0] == '*') {
                 inEffectInfo = (strncmp(p + 1, "EFFECT INFO", 11) == 0);
             } else if (inEffectInfo) {
-                long no = atol(p);
                 char* comma = strchr(p, ',');
-                if (comma) {
-                    char* name = comma + 1;
-                    for (char* q = name; *q; q++) {
-                        if (*q == '\r' || *q == '\n') *q = '\0';
-                    }
-                    if (no > 0 && g_effectNameCount < (int)(sizeof(g_effectNames) / sizeof(g_effectNames[0]))) {
-                        g_effectNames[g_effectNameCount].no = (int)no;
-                        char converted[256];
-                        const char* stored = name;
-                        if (Utf8ToAnsi(name, converted, (int)sizeof(converted)))
-                            stored = converted;
-                        lstrcpynA(g_effectNames[g_effectNameCount].name, stored, 64);
-                        g_effectNames[g_effectNameCount].category = currentCategory;
-                        if (currentCategory >= 0)
-                            g_categories[currentCategory].count++;
-                        g_effectNameCount++;
-                    }
+                if (!comma) continue;
+                char path[256];
+                path[0] = '\0';
+                char* name = comma + 1;
+                // "path,name": path is up to the comma, name follows it
+                int pathLen = (int)(comma - p);
+                if (pathLen >= (int)sizeof(path)) pathLen = (int)sizeof(path) - 1;
+                memcpy(path, p, pathLen);
+                path[pathLen] = '\0';
+                for (char* q = name; *q; q++) {
+                    if (*q == '\r' || *q == '\n') *q = '\0';
+                }
+                if (g_effectNameCount < (int)(sizeof(g_effectNames) / sizeof(g_effectNames[0]))) {
+                    lstrcpynA(g_effectNames[g_effectNameCount].path, path,
+                              (int)sizeof(g_effectNames[g_effectNameCount].path));
+                    char converted[256];
+                    const char* stored = name;
+                    if (Utf8ToAnsi(name, converted, (int)sizeof(converted)))
+                        stored = converted;
+                    lstrcpynA(g_effectNames[g_effectNameCount].name, stored, 64);
+                    g_effectNames[g_effectNameCount].category = currentCategory;
+                    if (currentCategory >= 0)
+                        g_categories[currentCategory].count++;
+                    g_effectNameCount++;
                 }
             }
         }
@@ -341,15 +329,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     // ---- restore panel state from .\ffxitool.ini ----
     int iniVisible = ReadPanelIniInt("PANEL", 1);
     int iniCat = ReadPanelIniInt("PANEL_CATEGORY", -1);
-    int iniEffect = ReadPanelIniInt("PANEL_EFFECT", 0);
-    if (iniEffect > 0) {
-        for (int i = 0; i < g_effectNameCount; i++) {
-            if (g_effectNames[i].no == iniEffect && g_effectNames[i].category >= 0) {
-                g_effectNo = iniEffect;
-                break;
-            }
-        }
-    }
+    int iniIndex = ReadPanelIniInt("PANEL_INDEX", -1);
+    if (iniIndex >= 0 && iniIndex < g_effectNameCount && g_effectNames[iniIndex].category >= 0)
+        g_effectIndex = iniIndex;
     g_panelInitialCategory = (iniCat >= 0 && iniCat < g_categoryCount) ? iniCat : -1;
 
     // Load the effect before creating the panel: SyncPanelToCurrentEffect is a

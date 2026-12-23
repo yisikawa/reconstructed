@@ -17,9 +17,9 @@
 | ファイル | 説明 |
 |---|---|
 | `palladium.h` / `effect_elements.h` / `sound.h` | 共通型・定数・クラス宣言・共有グローバル/関数プロトタイプ |
-| `palladium_main.cpp` | エントリポイント (`WinMain` / `WndProc` / `LoadEffect` / `effect.txt` 読み込み) |
+| `palladium_main.cpp` | エントリポイント (`WinMain` / `WndProc` / `LoadEffect` / `effect_renew.txt` 読み込み) |
 | `palladium_util.cpp` | 共通ユーティリティ (`Utf8ToAnsi` / `Rand01` / `DebugPrintf` / `LogAppend` / `MulColorARGB` / `InterpKeyframe`) |
-| `ffxi_file.cpp` | FFXI データアクセス (`FFXIFile`、VTABLE/FTABLE 解決) |
+| `ffxi_file.cpp` | FFXI データアクセス (`FFXIFile`。`effect_renew.txt` の相対パスを `LoadDirect` で直接開き、`g_ffxiDir + path` の DAT を読み込む) |
 | `d3d_gfx.cpp` | Direct3D 9 初期化・テクスチャキャッシュ・フレーム描画 |
 | `sound.cpp` | サウンド (`WaveBuffer` / ADPCM / DirectSound / `.spw` 読み込み) |
 | `effect_elements.cpp` | エレメント描画 (`EffectElementA/B/C`) |
@@ -31,8 +31,11 @@
 | `Palladium.sln` / `Palladium.vcxproj` | Visual Studio 2022 用ソリューション / プロジェクト (Win32, Release/Debug) |
 | `build.bat` | MSVC 2022 + DirectX SDK (June 2010) でのビルドスクリプト |
 | `ffxitool5_rebuilt.exe` | ビルド結果 (検証用) |
-| `effect.txt` | エフェクト名定義 (`*EFFECT INFO`、UTF-8)。`*EFFECT INFO` 内の `//` 行のうちカンマを含まない行はエフェクトパネルのカテゴリ名になる（`//2910,br_s` のようなカンマ付きのコメントアウト行は無視）。`reconstructed` 単体で動作するよう同梱 |
-| `ffxitool.ini` | `[GENERIC]` セクションの設定ファイル（`LEVEL` はデバイス選択に未使用。`PANEL` / `PANEL_CATEGORY` / `PANEL_EFFECT` はエフェクトパネルの状態保存用） |
+| `effect_renew.txt` | エフェクト定義 (`*EFFECT INFO`、UTF-8)。各行は `path,name`（`ROM\10\9.DAT,ケアル` のような相対 DAT パス + 名前、番号なし）。`*EFFECT INFO` 内の `//` 行のうちカンマを含まない行はエフェクトパネルのカテゴリ名になる（`//2910,br_s` のようなカンマ付きのコメントアウト行は無視）。アプリはこのファイルのパスを直接開き、VTABLE/FTABLE は使用しない |
+| `effect.txt` | 旧形式のエフェクト名定義 (`id,name`)。`tools/convert_effect_list.ps1` で `effect_renew.txt` に変換する。アプリからは読み込まない |
+| `tools/convert_effect_list.ps1` | `effect.txt` と VTABLE/FTABLE から `effect_renew.txt` (`path,name`) を生成する変換スクリプト（変換時のみ VTABLE/FTABLE を参照） |
+| `ffxitool.ini` | `[GENERIC]` セクションの設定ファイル（`LEVEL` はデバイス選択に未使用。`PANEL` / `PANEL_CATEGORY` / `PANEL_INDEX` はエフェクトパネルの状態保存用） |
+| `tools/verify_effect_renew.ps1` | `effect_renew.txt` パス直読み（タイトル・`PANEL_INDEX` 復元・パネル表示・`k`/`m` の端での停止）を検証する PowerShell スクリプト |
 | `tools/verify_window.ps1` | 起動・タイトル・GREEN ピクセル数・キー切替・終了を検証する PowerShell スクリプト |
 | `tools/verify_panel.ps1` | エフェクトパネル（パレット表示・カテゴリ/一覧・即時反映・メニュー切替・メイン移動追従・`ffxitool.ini` 永続化・`k` キーとの同期）を自動検証する PowerShell スクリプト |
 | `docs/01-basic-design.md` / `02-functional-design.md` / `03-detailed-design.md` | 基本設計・機能設計・詳細設計 |
@@ -73,22 +76,21 @@ cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
 
 実行には FFXI のデータ (レジストリ `HKLM\SOFTWARE\PlayOnline\InstallFolder\0001` または
 カレントディレクトリの FFXI フォルダ構成) が必要です。
-`effect.txt` は UTF-8 で記述します (`*EFFECT INFO` セクション)。旧来の CP932 版もそのまま読み込めます。
-本フォルダには `effect.txt` と `ffxitool.ini` を同梱しているため、`reconstructed` フォルダ単体
+エフェクト一覧は `effect_renew.txt` を UTF-8 で記述します (`*EFFECT INFO` セクション、各行 `path,name`)。
+アプリは選択行の `path` を FFXI フォルダからの相対パスとして直接開き、VTABLE/FTABLE は使用しません。
+`effect_renew.txt` が無い・空の場合もクラッシュせずエフェクト未読み込みとして起動します。
+本フォルダには `effect_renew.txt` と `ffxitool.ini` を同梱しているため、`reconstructed` フォルダ単体
 （`ffxitool5_rebuilt.exe` をこのフォルダから実行）で動作します。検証スクリプト
 `tools\verify_window.ps1` も既定でこのフォルダをカレントディレクトリとして起動します。
 
-操作方法 (元バイナリと同じ):
-- `k` / `m`: 次のエフェクト / 前のエフェクト (存在する番号までスキップ)
-- `Space`: 現在のエフェクトを再読み込み
-- `1`〜`8`, `9`, `0`, `Q`, `W`, `E`, `R`: 固定エフェクト番号へジャンプ
-  (1=0xAF1, 2=0xB80, 3=0xC33, 4=0xC60, 5=0xCC3, 6=0x113C, 7=0x1330, 8=0xD4E,
-   9=0xC44C, 0=0xD66, Q=0xBF8, W=0xCED, E=0x13AE, R=0x13F8)
+操作方法:
+- `k` / `m`: 一覧の次の行 / 前の行へ移動 (読み込める行までスキップ、端で停止)
+- `Space`: 現在の行を再読み込み
 
 ## エフェクトパネル
 
 メインウィンドウの右隣に表示される独立のパレットウィンドウ（タイトル `エフェクト一覧`）から、
-`effect.txt` のカテゴリとエフェクト名を一覧で選んで切り替えられます。
+`effect_renew.txt` のカテゴリとエフェクト名を一覧で選んで切り替えられます。
 画面右端に収まらない場合はメインウィンドウの左隣に表示されます。
 
 - **表示/非表示**: メインメニュー「表示(V)」→「エフェクトパネル(P)」で切り替えます
@@ -101,11 +103,12 @@ cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
   既定は `tgt*` / `trg*` / `trs*` / `tar*` があればそれを、なければ `main`、それもなければ先頭を選びます。
   別のエフェクトへ切り替えたときは、同じ名前のスケジュールがあれば選択を維持し、なければ既定選択に戻ります。
 - **選択**: 上部のカテゴリ（コンボボックス）でカテゴリを選ぶと、下のエフェクト一覧（リストボックス）が
-  そのカテゴリの項目に入れ替わります。行は `2801 ケアル` の形式（番号 + 半角スペース + 名前）で表示され、
+  そのカテゴリの項目に入れ替わります。行は `ケアル` のように名前のみで表示され、
   項目を選択した時点で即座にそのエフェクトを読み込みます（ダブルクリックや Enter 確定は不要）。
-- **キーボード操作との関係**: パレットにフォーカスがある間は、メインウィンドウの `k` / `m` / `1`〜`9`・`0` /
-  `Q`〜`R` / `Space` は効きません（エフェクト表示領域をクリックするとメインフォーカスに戻ります）。
-  逆にメイン側で `k` / `m` や固定キーでエフェクトを切り替えた場合は、パネルのカテゴリ・選択行が追従します
+  同じ DAT パスを指す行が複数あっても、行ごとに名前が保存・復元されます。
+- **キーボード操作との関係**: パレットにフォーカスがある間は、メインウィンドウの `k` / `m` / `Space` は効きません
+  （エフェクト表示領域をクリックするとメインフォーカスに戻ります）。
+  逆にメイン側で `k` / `m` でエフェクトを切り替えた場合は、パネルのカテゴリ・選択行が追従します
   （この追従では `ffxitool.ini` は更新されません）。
 - **設定の保存 (`ffxitool.ini` の `[GENERIC]` セクション)**
 
@@ -113,10 +116,10 @@ cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
   |---|---|---|
   | `PANEL` | パネル表示状態（1=表示, 0=非表示） | 1 |
   | `PANEL_CATEGORY` | 選択中カテゴリの 0 始まり番号（範囲外・不正値は無視） | 現在のエフェクトを含むカテゴリ（無ければ 0） |
-  | `PANEL_EFFECT` | 最後に選んだエフェクト番号。起動時にカテゴリ内に存在すればそのエフェクトを読み込む | なし（未指定・不正時は従来どおり 2848 シェル） |
+  | `PANEL_INDEX` | 最後に選んだ行の 0 始まりインデックス（`effect_renew.txt` のエントリ行番号）。起動時に範囲内かつカテゴリ所属ならその行を読み込む | なし（未指定・不正時は行 0 = ケアル） |
 
   値はパネルの表示切替・カテゴリ変更・項目選択のたびに書き込まれ、次回起動時に復元されます。
-  復元内容は「最後にパネル上で行った操作」を反映したものです。メイン側の `k` / `m` や固定キーによる
+  復元内容は「最後にパネル上で行った操作」を反映したものです。メイン側の `k` / `m` による
   切替はパネルの見た目だけを追従させ、`ffxitool.ini` には書き込まれません。
   自動検証は `tools\verify_panel.ps1` で実行できます。
 
@@ -147,8 +150,8 @@ DirectSound 部分は元バイナリと同じ DirectSound 8 (`IDirectSound8` / `
 | 元アドレス | 関数名 | 内容 |
 |---|---|---|
 | 0x401000 | `InitFFXIDataFolder` | FFXI インストールフォルダ取得 (old_src/ffxi.cpp) |
-| 0x4010D0/0x401280/0x4012E0 | `_GetFileNameFromIDsub` / `GetFIDFromID` / `GetFileNameFromID` | VTABLE/FTABLE → DAT パス (ROM1〜ROM5 対応) |
-| 0x401360/0x401440 | `FFXIFile::LoadFile` / `Load` | DAT ファイル読み込み |
+| 0x4010D0/0x401280/0x4012E0 | `_GetFileNameFromIDsub` / `GetFIDFromID` / `GetFileNameFromID` | 元バイナリの VTABLE/FTABLE → DAT パス解決。本再構築版では削除し、`effect_renew.txt` のパス直読み (`FFXIFile::LoadDirect`) に置換 |
+| 0x401360/0x401440 | `FFXIFile::LoadFile` / `Load` | DAT ファイル読み込み (`LoadDirect` が相対パスを直接開く。`Load` は削除) |
 | 0x4014A0/0x401540 | `InitSoundDS` / `CleanUpDS` | DirectSound8 初期化 |
 | 0x401580/0x401740/0x4018D0 | `CreatTex` / `InitD3D` / `CleanUpD3D` | D3D 初期化・テクスチャ生成 (old_src/ffxidx3d.cpp) |
 | 0x401A10/0x402410/0x4028F0/0x402BC0 | `decodeADPCM` / `WaveBuffer::Init` / `LoadSe` / `ImgLoad` | サウンド (ADPCM/PCM, SeWave/BGMStream) |
@@ -158,8 +161,8 @@ DirectSound 部分は元バイナリと同じ DirectSound 8 (`IDirectSound8` / `
 | 0x4041B0 | `ParseEffectGroupChunk` | type 5 チャンク (サブチャンクテーブル/アニメーションチャンネル) 解析 |
 | 0x4055A0/0x405610/0x4057A0/0x4058F0 | `CreateEffectGroup` / `DrawEffectGroup` / `UpdateEffectFrame` / `DrawEffectFrame` | タイムライン・グループ・サブエフェクト・サウンド制御 |
 | 0x405E30 | `LoadEffect` | エフェクト読み込み + ウィンドウタイトル更新 |
-| 0x406120 | `WndProc` | キー操作 (k/m/Space/1-0/Q-R) |
-| 0x406350 | `WinMain` | 初期化・effect.txt 読込・33ms ループ・描画 |
+| 0x406120 | `WndProc` | キー操作 (k/m/Space。固定番号キーは削除) |
+| 0x406350 | `WinMain` | 初期化・effect_renew.txt 読込・33ms ループ・描画 |
 
 ## 動作確認結果
 

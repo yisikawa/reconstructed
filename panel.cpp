@@ -47,24 +47,22 @@ void PopulatePanelList(int categoryIndex)
     const EffectCategory* cat = &g_categories[categoryIndex];
     for (int i = 0; i < cat->count; i++) {
         const EffectNameEntry* e = &g_effectNames[cat->first + i];
-        char buf[128];
-        wsprintfA(buf, "%d %s", e->no, e->name);
-        SendMessageA(g_hwndEffectList, LB_ADDSTRING, 0, (LPARAM)buf);
+        SendMessageA(g_hwndEffectList, LB_ADDSTRING, 0, (LPARAM)e->name);
     }
 }
 
-void ApplyPanelEffect(int effectNo)
+void ApplyPanelEffect(int effectIndex)
 {
-    // Always reload: a different row may share the same effect number
-    // (e.g. 2967 サンダーIV / サンダーV) and its name must update the title.
-    g_effectNo = effectNo;
+    // Always reload: a different row may share the same DAT path and its name
+    // must update the title.
+    g_effectIndex = effectIndex;
     LoadEffect();
 }
 
-// Name of the entry currently selected in the panel list, if its number
-// matches effectNo. Lets duplicate numbers (e.g. 2967) show the name of the
+// Name of the entry currently selected in the panel list, if its row index
+// matches effectIndex. Lets rows sharing a DAT path show the name of the
 // chosen row in the main window title.
-const char* PanelSelectedNameForEffect(int effectNo)
+const char* PanelSelectedNameForEffect(int effectIndex)
 {
     if (!g_hwndPanel || !g_hwndEffectList) return NULL;
     if (g_panelCategory < 0 || g_panelCategory >= g_categoryCount) return NULL;
@@ -72,46 +70,43 @@ const char* PanelSelectedNameForEffect(int effectNo)
     if (cat->count <= 0) return NULL;
     int sel = (int)SendMessageA(g_hwndEffectList, LB_GETCURSEL, 0, 0);
     if (sel < 0 || sel >= cat->count) return NULL;
+    if (cat->first + sel != effectIndex) return NULL;
     const EffectNameEntry* e = &g_effectNames[cat->first + sel];
-    if (e->no != effectNo) return NULL;
     return e->name;
 }
 
 void SyncPanelToCurrentEffect(void)
 {
     if (!g_hwndPanel || !g_hwndEffectList || !g_hwndCategory) return;
-    if (g_categoryCount == 0) return;
-    // Keep the current selection if it already refers to an entry with this
-    // effect number (duplicate numbers keep the row the user picked).
-    if (g_panelCategory >= 0 && g_panelCategory < g_categoryCount) {
-        const EffectCategory* curCat = &g_categories[g_panelCategory];
-        int curSel = (int)SendMessageA(g_hwndEffectList, LB_GETCURSEL, 0, 0);
-        if (curSel >= 0 && curSel < curCat->count &&
-            g_effectNames[curCat->first + curSel].no == g_effectNo) {
-            return;
-        }
-    }
-    int foundIdx = -1;
-    for (int i = 0; i < g_effectNameCount; i++) {
-        if (g_effectNames[i].no == g_effectNo && g_effectNames[i].category >= 0) {
-            foundIdx = i;
-            break;
-        }
-    }
-    if (foundIdx < 0) {
+    if (g_effectIndex < 0 || g_effectIndex >= g_effectNameCount) {
         g_panelUpdating = true;
         SendMessageA(g_hwndEffectList, LB_SETCURSEL, (WPARAM)-1, 0);
         g_panelUpdating = false;
         return;
     }
-    int catIdx = g_effectNames[foundIdx].category;
-    if (catIdx < 0 || catIdx >= g_categoryCount) return;
+    // Keep the current selection if it already refers to this row index.
+    if (g_panelCategory >= 0 && g_panelCategory < g_categoryCount) {
+        const EffectCategory* curCat = &g_categories[g_panelCategory];
+        int curSel = (int)SendMessageA(g_hwndEffectList, LB_GETCURSEL, 0, 0);
+        if (curSel >= 0 && curSel < curCat->count &&
+            curCat->first + curSel == g_effectIndex) {
+            return;
+        }
+    }
+    const EffectNameEntry* entry = &g_effectNames[g_effectIndex];
+    int catIdx = entry->category;
+    if (catIdx < 0 || catIdx >= g_categoryCount) {
+        g_panelUpdating = true;
+        SendMessageA(g_hwndEffectList, LB_SETCURSEL, (WPARAM)-1, 0);
+        g_panelUpdating = false;
+        return;
+    }
     if (catIdx != g_panelCategory) {
         g_panelCategory = catIdx;
         SendMessageA(g_hwndCategory, CB_SETCURSEL, (WPARAM)g_panelCategory, 0);
         PopulatePanelList(g_panelCategory);
     }
-    int rel = foundIdx - g_categories[catIdx].first;
+    int rel = g_effectIndex - g_categories[catIdx].first;
     g_panelUpdating = true;
     SendMessageA(g_hwndEffectList, LB_SETCURSEL, (WPARAM)rel, 0);
     SendMessageA(g_hwndEffectList, LB_SETTOPINDEX, (WPARAM)rel, 0);
@@ -165,8 +160,8 @@ void SavePanelState(void)
     char buf[32];
     wsprintfA(buf, "%d", g_panelCategory);
     WritePrivateProfileStringA("GENERIC", "PANEL_CATEGORY", buf, ".\\ffxitool.ini");
-    wsprintfA(buf, "%d", g_effectNo);
-    WritePrivateProfileStringA("GENERIC", "PANEL_EFFECT", buf, ".\\ffxitool.ini");
+    wsprintfA(buf, "%d", g_effectIndex);
+    WritePrivateProfileStringA("GENERIC", "PANEL_INDEX", buf, ".\\ffxitool.ini");
 }
 
 void ToggleEffectPanel(void)
@@ -216,8 +211,7 @@ LRESULT CALLBACK PanelWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
                 const EffectCategory* cat = &g_categories[g_panelCategory];
                 int sel = (int)SendMessageA(g_hwndEffectList, LB_GETCURSEL, 0, 0);
                 if (sel >= 0 && sel < cat->count) {
-                    int entryIdx = cat->first + sel;
-                    ApplyPanelEffect(g_effectNames[entryIdx].no);
+                    ApplyPanelEffect(cat->first + sel);
                 }
             }
             SavePanelState();
@@ -231,11 +225,9 @@ LRESULT CALLBACK PanelWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
                 g_panelUpdating = true;
                 PopulatePanelList(g_panelCategory);
                 const EffectCategory* cat = &g_categories[g_panelCategory];
-                for (int i = 0; i < cat->count; i++) {
-                    if (g_effectNames[cat->first + i].no == g_effectNo) {
-                        SendMessageA(g_hwndEffectList, LB_SETCURSEL, (WPARAM)i, 0);
-                        break;
-                    }
+                if (g_effectIndex >= cat->first && g_effectIndex < cat->first + cat->count) {
+                    SendMessageA(g_hwndEffectList, LB_SETCURSEL,
+                                 (WPARAM)(g_effectIndex - cat->first), 0);
                 }
                 g_panelUpdating = false;
             }
@@ -302,25 +294,20 @@ void CreateEffectPanel(HINSTANCE hInstance, bool visible)
         }
         if (g_panelInitialCategory >= 0 && g_panelInitialCategory < g_categoryCount) {
             g_panelCategory = g_panelInitialCategory;
-        } else {
-            for (int i = 0; i < g_effectNameCount; i++) {
-                if (g_effectNames[i].no == g_effectNo && g_effectNames[i].category >= 0) {
-                    g_panelCategory = g_effectNames[i].category;
-                    break;
-                }
-            }
+        } else if (g_effectIndex >= 0 && g_effectIndex < g_effectNameCount &&
+                   g_effectNames[g_effectIndex].category >= 0 &&
+                   g_effectNames[g_effectIndex].category < g_categoryCount) {
+            g_panelCategory = g_effectNames[g_effectIndex].category;
         }
         if (g_panelCategory < 0 || g_panelCategory >= g_categoryCount) g_panelCategory = 0;
         g_panelUpdating = true;
         SendMessageA(g_hwndCategory, CB_SETCURSEL, (WPARAM)g_panelCategory, 0);
         PopulatePanelList(g_panelCategory);
         const EffectCategory* cat = &g_categories[g_panelCategory];
-        for (int i = 0; i < cat->count; i++) {
-            if (g_effectNames[cat->first + i].no == g_effectNo) {
-                SendMessageA(g_hwndEffectList, LB_SETCURSEL, (WPARAM)i, 0);
-                SendMessageA(g_hwndEffectList, LB_SETTOPINDEX, (WPARAM)i, 0);
-                break;
-            }
+        if (g_effectIndex >= cat->first && g_effectIndex < cat->first + cat->count) {
+            int rel = g_effectIndex - cat->first;
+            SendMessageA(g_hwndEffectList, LB_SETCURSEL, (WPARAM)rel, 0);
+            SendMessageA(g_hwndEffectList, LB_SETTOPINDEX, (WPARAM)rel, 0);
         }
         g_panelUpdating = false;
     } else {

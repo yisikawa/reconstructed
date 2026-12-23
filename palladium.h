@@ -98,7 +98,7 @@ struct FFXIFile
     }
 
     bool LoadFile();
-    bool Load(DWORD fno);
+    bool LoadDirect(const char* relPath);
     DATHEAD* FindChunk(DWORD id, int type);
 };
 
@@ -179,10 +179,10 @@ struct Effect
     int          frame;         // +0xc28
 };
 
-// Effect names loaded from effect.txt
+// Effect names loaded from effect_renew.txt
 struct EffectNameEntry
 {
-    int  no;
+    char path[256];  // relative DAT path
     char name[64];
     int  category;   // index into g_categories; -1 if outside any category
 };
@@ -218,7 +218,7 @@ extern LPDIRECTSOUND8      g_pDSD;
 extern LPDIRECTSOUNDBUFFER g_pDSP;
 extern BOOL                g_bDSOK;
 
-extern int                 g_effectNo;
+extern int                 g_effectIndex;
 extern char                g_debugLog[4096];
 
 extern TexCacheEntry       g_texCache[MAX_TEXTURES];
@@ -256,8 +256,6 @@ float InterpKeyframe(const float* key, float t);
 
 // ffxi_file
 void InitFFXIDataFolder(void);
-DWORD GetFIDFromID(DWORD dwID);
-BOOL GetFileNameFromID(LPSTR filename, DWORD dwID);
 
 // d3d_gfx
 IDirect3DTexture9* CreatTex(LPSTR dat);
@@ -300,8 +298,8 @@ BOOL DrawEffectFrame(Effect* e);
 // panel
 void PositionEffectPanel(void);
 void PopulatePanelList(int categoryIndex);
-void ApplyPanelEffect(int effectNo);
-const char* PanelSelectedNameForEffect(int effectNo);
+void ApplyPanelEffect(int effectIndex);
+const char* PanelSelectedNameForEffect(int effectIndex);
 void SyncPanelToCurrentEffect(void);
 int ReadPanelIniInt(const char* key, int defaultValue);
 void SavePanelState(void);

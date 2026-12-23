@@ -4,8 +4,8 @@ char g_ffxiDir[512];
 FFXIFile g_effectFile;
 
 // -----------------------------------------------------------------------------
-// FFXI install folder / VTABLE.FTAB LE lookups (old_src/ffxi.cpp, ffxitool5
-// version supports ROM1..ROM5)
+// FFXI install folder (old_src/ffxi.cpp). DAT files are opened by relative
+// path from effect_renew.txt via FFXIFile::LoadDirect.
 // -----------------------------------------------------------------------------
 void InitFFXIDataFolder(void)
 {
@@ -27,66 +27,6 @@ void InitFFXIDataFolder(void)
     if (len > 0 && g_ffxiDir[len - 1] != '\\') {
         lstrcatA(g_ffxiDir, "\\");
     }
-}
-
-// -- fastcall in the original (dwV in EDI), normal signature here.
-// ffxitool5 supports ROM1..ROM5 (old_src/ffxi.cpp only had ROM1..3).
-static DWORD _GetFileNameFromIDsub(DWORD dwV, DWORD dwID)
-{
-    if (dwV == 0 || dwV > 5) return 0;
-
-    HANDLE hFile;
-    char fname[512];
-    DWORD dwRead;
-    BYTE v;
-    WORD f;
-
-    lstrcpyA(fname, g_ffxiDir);
-    if (dwV == 1) lstrcatA(fname, "VTABLE.DAT");
-    else          wsprintfA(fname, "%sROM%d\\VTABLE%d.DAT", g_ffxiDir, dwV, dwV);
-
-    hFile = CreateFileA(fname, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_ARCHIVE, NULL);
-    if (hFile == INVALID_HANDLE_VALUE) return 0;
-    DWORD dwSize = GetFileSize(hFile, NULL);
-    SetFilePointer(hFile, dwID, NULL, FILE_BEGIN);
-    ReadFile(hFile, &v, 1, &dwRead, NULL);
-    CloseHandle(hFile);
-    if (dwRead != 1) return 0;
-    if (dwID >= dwSize) return 0;
-    if (v == 0) return 0;
-
-    lstrcpyA(fname, g_ffxiDir);
-    if (dwV == 1) lstrcatA(fname, "FTABLE.DAT");
-    else          wsprintfA(fname, "%sROM%d\\FTABLE%d.DAT", g_ffxiDir, dwV, dwV);
-
-    hFile = CreateFileA(fname, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_ARCHIVE, NULL);
-    if (hFile == INVALID_HANDLE_VALUE) return 0;
-    SetFilePointer(hFile, dwID * 2, NULL, FILE_BEGIN);
-    ReadFile(hFile, &f, 2, &dwRead, NULL);
-    CloseHandle(hFile);
-    if (dwRead != 2) return 0;
-    return (DWORD)MAKELONG(f, v);
-}
-
-DWORD GetFIDFromID(DWORD dwID)
-{
-    // Binary tries version 5,4,3,2,1 (old_src did 3,2,1)
-    for (DWORD v = 5; v >= 1; --v) {
-        DWORD id = _GetFileNameFromIDsub(v, dwID);
-        if (id != 0) return id;
-    }
-    return 0;
-}
-
-BOOL GetFileNameFromID(LPSTR filename, DWORD dwID)
-{
-    DWORD id = GetFIDFromID(dwID);
-    if (id == 0) return FALSE;
-    DWORD no = LOWORD(id);
-    WORD  ver = HIWORD(id);
-    if (ver == 1) wsprintfA(filename, "%sROM\\%d\\%d.DAT",   g_ffxiDir, no / 0x80, no % 0x80);
-    else          wsprintfA(filename, "%sROM%d\\%d\\%d.DAT", g_ffxiDir, ver, no / 0x80, no % 0x80);
-    return TRUE;
 }
 
 bool FFXIFile::LoadFile()
@@ -113,12 +53,15 @@ bool FFXIFile::LoadFile()
     return true;
 }
 
-bool FFXIFile::Load(DWORD fno)
+// Load a DAT specified as a path relative to the FFXI folder (e.g. ROM\10\9.DAT)
+bool FFXIFile::LoadDirect(const char* relPath)
 {
     dwSize = 0;
     if (pdat) { delete[] pdat; pdat = NULL; }
     pData = NULL;
-    if (!GetFileNameFromID(filename, fno)) return false;
+    lstrcpynA(filename, g_ffxiDir, sizeof(filename));
+    if (lstrlenA(filename) + lstrlenA(relPath) >= (int)sizeof(filename)) return false;
+    lstrcatA(filename, relPath);
     return LoadFile();
 }
 

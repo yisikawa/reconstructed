@@ -1,0 +1,722 @@
+*EFFECT INFO
+//白魔法
+ROM\10\9.DAT,ケアル
+ROM\10\10.DAT,ケアルII
+ROM\10\11.DAT,ケアルIII
+ROM\10\12.DAT,ケアルIV
+ROM\10\13.DAT,ケアルV
+ROM\10\14.DAT,ケアルVI
+ROM\10\15.DAT,ケアルガ
+ROM\10\16.DAT,ケアルガII
+ROM\10\17.DAT,ケアルガIII
+ROM\10\18.DAT,ケアルガIV
+ROM\10\19.DAT,ケアルガV
+ROM\10\20.DAT,レイズ
+ROM\10\21.DAT,レイズII
+ROM\10\22.DAT,ポイゾナ
+ROM\10\23.DAT,パラナ
+ROM\10\24.DAT,ブライナ
+ROM\10\25.DAT,サイレナ
+ROM\10\26.DAT,ストナ
+ROM\10\27.DAT,ウィルナ
+ROM\10\28.DAT,カーズナ
+ROM\10\29.DAT,ホーリー
+ROM\10\30.DAT,ホーリーII
+ROM\10\31.DAT,ディア
+ROM\10\32.DAT,ディアII
+ROM\10\33.DAT,ディアIII
+ROM\10\34.DAT,ディアIV
+ROM\10\35.DAT,ディアV
+ROM\10\36.DAT,バニシュ
+ROM\10\37.DAT,バニシュII
+ROM\10\38.DAT,バニシュIII
+ROM\10\39.DAT,バニシュIV
+ROM\10\40.DAT,バニシュV
+ROM\10\41.DAT,ディアガ
+ROM\10\42.DAT,ディアガII
+ROM\10\43.DAT,ディアガIII
+ROM\10\44.DAT,ディアガIV
+ROM\10\45.DAT,ディアガV
+ROM\10\46.DAT,バニシュガ
+ROM\10\47.DAT,バニシュガII
+ROM\10\48.DAT,バニシュガIII
+ROM\10\49.DAT,バニシュガIV
+ROM\10\50.DAT,バニシュガV
+ROM\10\51.DAT,プロテス
+ROM\10\52.DAT,プロテスII
+ROM\10\53.DAT,プロテスIII
+ROM\10\54.DAT,プロテスIV
+ROM\10\55.DAT,プロテスV
+ROM\10\56.DAT,シェル
+ROM\10\57.DAT,シェルII
+ROM\10\58.DAT,シェルIII
+ROM\10\59.DAT,シェルIV
+ROM\10\60.DAT,シェルV
+ROM\10\61.DAT,ブリンク
+ROM\10\62.DAT,ストンスキン
+ROM\10\63.DAT,アクアベール
+ROM\10\64.DAT,スロウ
+ROM\10\65.DAT,ヘイスト
+ROM\10\66.DAT,パライズ
+ROM\10\67.DAT,サイレス
+ROM\10\68.DAT,バファイ
+ROM\10\69.DAT,バブリザ
+ROM\10\70.DAT,バエアロ
+ROM\10\71.DAT,バストン
+ROM\10\72.DAT,バサンダ
+ROM\10\73.DAT,バウォタ
+ROM\10\74.DAT,バファイラ
+ROM\10\75.DAT,バブリザラ
+ROM\10\76.DAT,バエアロラ
+ROM\10\77.DAT,バストンラ
+ROM\10\78.DAT,バサンダラ
+ROM\10\79.DAT,バウォタラ
+ROM\10\80.DAT,バスリプル
+ROM\10\81.DAT,バポイズン
+ROM\10\82.DAT,バパライズ
+ROM\10\83.DAT,バブライン
+ROM\10\84.DAT,バサイレス
+ROM\10\85.DAT,バブレイク
+ROM\10\86.DAT,バウィルス
+ROM\10\87.DAT,バスリプラ
+ROM\10\88.DAT,バポイゾラ
+ROM\10\89.DAT,バパライラ
+ROM\10\90.DAT,バブライラ
+ROM\10\91.DAT,バサイレラ
+ROM\10\92.DAT,バブレクラ
+ROM\10\93.DAT,バウィルラ
+ROM\10\94.DAT,バスリプルII
+ROM\10\95.DAT,バポイズンII
+ROM\10\96.DAT,バパライズII
+ROM\10\97.DAT,バブラインII
+ROM\10\98.DAT,バサイレスII
+ROM\10\99.DAT,バブレイクII
+ROM\10\100.DAT,バウィルスII
+ROM\10\101.DAT,バスリプラII
+ROM\10\102.DAT,バポイゾラII
+ROM\10\103.DAT,バパライラII
+ROM\10\104.DAT,バブライラII
+ROM\10\105.DAT,バサイレラII
+ROM\10\106.DAT,バブレクラII
+ROM\10\107.DAT,バウィルラII
+ROM\10\108.DAT,エンファイア
+ROM\10\109.DAT,エンブリザド
+ROM\10\110.DAT,エンエアロ
+ROM\10\111.DAT,エンストーン
+ROM\10\112.DAT,エンサンダー
+ROM\10\113.DAT,エンウォータ
+ROM\10\114.DAT,ファランクス
+ROM\10\115.DAT,ファランクスラ
+ROM\10\116.DAT,リジェネ
+ROM\10\117.DAT,リフレシュ
+//2910,br_s
+//2911,brav
+//2912,char
+ROM\10\121.DAT,リフレク
+ROM\246\124.DAT,バイグニス
+ROM\246\125.DAT,バエアリス
+ROM\255\21.DAT,バテラ
+ROM\255\22.DAT,バアクア
+ROM\255\23.DAT,バイグニラ
+ROM\255\24.DAT,バエアリア
+ROM\266\63.DAT,バテララ
+ROM\266\64.DAT,バアクアラ
+ROM\11\2.DAT,テレポ
+ROM\11\3.DAT,ライブラ
+ROM\11\4.DAT,トード
+ROM\11\5.DAT,プロテア
+ROM\11\6.DAT,プロテアII
+ROM\11\7.DAT,プロテアIII
+ROM\11\8.DAT,プロテアIV
+ROM\11\9.DAT,プロテアV
+ROM\11\10.DAT,シェルラ
+ROM\11\11.DAT,シェルラII
+ROM\11\12.DAT,シェルラIII
+ROM\11\13.DAT,シェルラIV
+ROM\11\14.DAT,シェルラV
+ROM\11\15.DAT,リレイズ
+ROM\11\16.DAT,イレース
+ROM\119\82.DAT,リジェネII
+ROM\119\83.DAT,リジェネIII
+ROM\119\84.DAT,リジェネIV
+ROM\168\1.DAT,パライズII
+ROM\168\2.DAT,スロウII
+ROM\128\93.DAT,フラッシュ
+ROM\95\76.DAT,パライガ
+ROM\95\77.DAT,スロウガ
+ROM\95\78.DAT,ヘイスガ
+ROM\95\79.DAT,サイレガ
+ROM\92\104.DAT,リレイズII
+ROM\92\105.DAT,リレイズIII
+ROM\92\106.DAT,レイズIII
+ROM\13\23.DAT,インビジ
+ROM\13\24.DAT,スニーク
+ROM\13\25.DAT,デオード
+ROM\13\26.DAT,インビラ
+ROM\13\27.DAT,スニクラ
+ROM\13\28.DAT,デオドラ
+ROM\13\36.DAT,レイズ (発動)
+ROM\92\108.DAT,レイズII (発動)
+ROM\13\37.DAT,レイズIII (発動)
+
+//黒魔法
+ROM\11\17.DAT,ファイア
+ROM\11\18.DAT,ファイアII
+ROM\11\19.DAT,ファイアIII
+ROM\11\20.DAT,ファイアIV
+ROM\11\21.DAT,ファイアV
+ROM\11\22.DAT,ブリザド
+ROM\11\23.DAT,ブリザドII
+ROM\11\24.DAT,ブリザドIII
+ROM\11\25.DAT,ブリザドIV
+ROM\11\26.DAT,ブリザドV
+ROM\11\27.DAT,エアロ
+ROM\11\28.DAT,エアロII
+ROM\11\29.DAT,エアロIII
+ROM\11\30.DAT,エアロIV
+ROM\11\31.DAT,エアロV
+ROM\11\32.DAT,ストーン
+ROM\11\33.DAT,ストーンII
+ROM\11\34.DAT,ストーンIII
+ROM\11\35.DAT,ストーンIV
+ROM\11\36.DAT,ストーンV
+ROM\172\75.DAT,サンダー
+ROM\172\76.DAT,サンダーII
+ROM\172\77.DAT,サンダーIII
+ROM\172\78.DAT,サンダーIV
+ROM\172\78.DAT,サンダーV
+ROM\11\42.DAT,ウォータ
+ROM\11\43.DAT,ウォータII
+ROM\11\44.DAT,ウォータIII
+ROM\11\45.DAT,ウォータIV
+ROM\11\46.DAT,ウォータV
+ROM\11\47.DAT,ファイガ
+ROM\11\48.DAT,ファイガII
+ROM\11\49.DAT,ファイガIII
+ROM\11\50.DAT,ファイガIV
+ROM\11\51.DAT,ファイガV
+ROM\11\52.DAT,ブリザガ
+ROM\11\53.DAT,ブリザガII
+ROM\11\54.DAT,ブリザガIII
+ROM\11\55.DAT,ブリザガIV
+ROM\11\56.DAT,ブリザガV
+ROM\11\57.DAT,エアロガ
+ROM\11\58.DAT,エアロガII
+ROM\11\59.DAT,エアロガIII
+ROM\11\60.DAT,エアロガIV
+ROM\11\61.DAT,エアロガV
+ROM\11\62.DAT,ストンガ
+ROM\11\63.DAT,ストンガII
+ROM\11\64.DAT,ストンガIII
+ROM\11\65.DAT,ストンガIV
+ROM\11\66.DAT,ストンガV
+ROM\11\67.DAT,サンダガ
+ROM\11\68.DAT,サンダガII
+ROM\11\69.DAT,サンダガIII
+ROM\11\70.DAT,サンダガIV
+ROM\11\71.DAT,サンダガV
+ROM\11\72.DAT,ウォタガ
+ROM\11\73.DAT,ウォタガII
+ROM\11\74.DAT,ウォタガIII
+ROM\11\75.DAT,ウォタガIV
+ROM\11\76.DAT,ウォタガV
+ROM\11\77.DAT,フレア
+ROM\11\78.DAT,フレアII
+ROM\11\79.DAT,フリーズ
+ROM\172\80.DAT,フリーズII
+ROM\11\81.DAT,トルネド
+ROM\11\82.DAT,トルネドII
+ROM\11\83.DAT,クエイク
+ROM\11\84.DAT,クエイクII
+ROM\11\85.DAT,バースト
+ROM\11\86.DAT,バーストII
+ROM\11\87.DAT,フラッド
+ROM\11\88.DAT,フラッドII
+ROM\11\89.DAT,グラビデ
+ROM\11\90.DAT,グラビデII
+ROM\11\91.DAT,コメット
+ROM\11\92.DAT,メテオ
+ROM\11\93.DAT,ポイズン
+ROM\11\94.DAT,ポイズンII
+ROM\11\95.DAT,ポイズンIII
+ROM\11\96.DAT,ポイズンIV
+ROM\11\97.DAT,ポイズンV
+ROM\11\98.DAT,ポイゾガ
+ROM\11\99.DAT,ポイゾガII
+ROM\11\100.DAT,ポイゾガIII
+ROM\11\101.DAT,ポイゾガIV
+ROM\11\102.DAT,ポイゾガV
+ROM\11\103.DAT,バイオ
+ROM\11\104.DAT,バイオII
+ROM\11\105.DAT,バイオIII
+ROM\11\106.DAT,バイオIV
+ROM\11\107.DAT,バイオV
+ROM\11\108.DAT,バーン
+ROM\11\109.DAT,フロスト
+ROM\11\110.DAT,チョーク
+ROM\11\111.DAT,ラスプ
+ROM\11\112.DAT,ショック
+ROM\11\113.DAT,ドラウン
+ROM\266\65.DAT,イグニス
+ROM\266\66.DAT,エアリス
+ROM\11\116.DAT,テラ
+ROM\11\117.DAT,アクア
+ROM\11\118.DAT,ドレイン
+ROM\11\119.DAT,ドレインII
+ROM\11\120.DAT,アスピル
+ROM\11\121.DAT,アスピルII
+ROM\11\122.DAT,ブレイズスパイク
+ROM\11\123.DAT,アイススパイク
+ROM\11\124.DAT,ショックスパイク
+ROM\11\125.DAT,スタン
+ROM\11\126.DAT,スリプル
+ROM\11\127.DAT,ブライン
+ROM\12\0.DAT,ブレイク
+ROM\12\1.DAT,ウィルス
+ROM\12\2.DAT,カーズ
+ROM\12\3.DAT,バインド
+ROM\12\4.DAT,コンフュ
+ROM\12\5.DAT,バーサク
+ROM\12\6.DAT,デジョン
+ROM\12\7.DAT,トラクタ
+ROM\12\8.DAT,トラクタ (発動)
+ROM\92\96.DAT,スリプルII
+ROM\92\97.DAT,エスケプ
+ROM\95\70.DAT,ブライガ
+ROM\95\71.DAT,バインガ
+ROM\95\72.DAT,スリプガ
+ROM\95\73.DAT,スリプガII
+ROM\95\74.DAT,ブレクガ
+ROM\95\75.DAT,グラビガ
+ROM\97\89.DAT,アブゾアジル
+ROM\97\90.DAT,アブゾカリス
+ROM\97\91.DAT,アブゾデック
+ROM\97\92.DAT,アブゾイン
+ROM\97\93.DAT,アブゾマイン
+ROM\97\94.DAT,アブゾースト
+ROM\97\95.DAT,アブゾバイト
+ROM\119\85.DAT,メテオ
+ROM\168\0.DAT,ブラインII
+ROM\168\85.DAT,アブゾタック
+ROM\128\92.DAT,デス
+ROM\118\117.DAT,ディスペル
+ROM\95\80.DAT,ディスペガ
+
+//忍術
+ROM\172\81.DAT,火遁の術:壱
+ROM\172\82.DAT,火遁の術:弐
+ROM\172\83.DAT,火遁の術:参
+ROM\12\13.DAT,氷遁の術:壱
+ROM\12\14.DAT,氷遁の術:弐
+ROM\12\15.DAT,氷遁の術:参
+ROM\12\16.DAT,風遁の術:壱
+ROM\12\17.DAT,風遁の術:弐
+ROM\12\18.DAT,風遁の術:参
+ROM\12\19.DAT,土遁の術:壱
+ROM\12\20.DAT,土遁の術:弐
+ROM\12\21.DAT,土遁の術:参
+ROM\12\22.DAT,雷遁の術:壱
+ROM\12\23.DAT,雷遁の術:弐
+ROM\12\24.DAT,雷遁の術:参
+ROM\12\25.DAT,水遁の術:壱
+ROM\12\26.DAT,水遁の術:弐
+ROM\12\27.DAT,水遁の術:参
+ROM\12\28.DAT,空蝉の術:壱
+ROM\12\29.DAT,空蝉の術:弐
+ROM\12\30.DAT,空蝉の術:参
+ROM\97\13.DAT,呪縛の術:壱
+ROM\97\14.DAT,呪縛の術:弐
+ROM\97\15.DAT,呪縛の術:参
+ROM\12\31.DAT,捕縄の術:壱
+ROM\12\32.DAT,捕縄の術:弐
+ROM\12\33.DAT,捕縄の術:参
+ROM\12\34.DAT,暗闇の術:壱
+ROM\12\35.DAT,暗闇の術:弐
+ROM\12\36.DAT,暗闇の術:参
+ROM\12\37.DAT,毒盛の術:壱
+ROM\12\38.DAT,毒盛の術:弐
+ROM\12\39.DAT,毒盛の術:参
+ROM\12\40.DAT,遁甲の術:壱
+ROM\12\41.DAT,遁甲の術:弐
+ROM\12\42.DAT,遁甲の術:参
+
+//歌
+ROM\12\43.DAT,魔物のレクイエム
+ROM\12\44.DAT,魔物のレクイエムII
+ROM\12\45.DAT,魔物のレクイエムIII
+ROM\12\46.DAT,魔物のレクイエムIV
+ROM\12\47.DAT,魔物のレクイエムV
+ROM\12\48.DAT,魔物のレクイエムVI
+ROM\12\49.DAT,魔物のレクイエムVII
+ROM\12\50.DAT,魔物のレクイエムVIII
+ROM\12\51.DAT,魔物達のララバイ
+ROM\12\52.DAT,魔物達のララバイII
+ROM\12\53.DAT,戦士達のピーアン
+ROM\12\54.DAT,戦士達のピーアンII
+ROM\12\55.DAT,戦士達のピーアンIII
+ROM\12\56.DAT,戦士達のピーアンIV
+ROM\12\57.DAT,戦士達のピーアンV
+ROM\12\58.DAT,戦士達のピーアンVI
+ROM\12\59.DAT,戦士達のピーアンVII
+ROM\12\60.DAT,魔道士のバラード?
+ROM\12\61.DAT,魔道士のバラード
+ROM\12\62.DAT,魔道士のバラードII
+ROM\12\63.DAT,重装騎兵のミンネ
+ROM\12\64.DAT,重装騎兵のミンネII
+ROM\12\65.DAT,重装騎兵のミンネIII
+ROM\12\66.DAT,重装騎兵のミンネIV
+ROM\12\67.DAT,重装騎兵のミンネV
+ROM\12\68.DAT,猛者のメヌエット
+ROM\12\69.DAT,猛者のメヌエットII
+ROM\12\70.DAT,猛者のメヌエットIII
+ROM\12\71.DAT,猛者のメヌエットIV
+ROM\12\72.DAT,猛者のメヌエットV
+ROM\12\73.DAT,剣闘士のマドリガル
+ROM\12\74.DAT,剣豪のマドリガル
+ROM\12\75.DAT,狩人のプレリュード
+ROM\12\76.DAT,弓師のプレリュード
+ROM\12\77.DAT,闘羊士のマンボ
+ROM\12\78.DAT,闘龍士のマンボ
+ROM\12\79.DAT,鶏のオーバード
+ROM\12\80.DAT,薬草のパストラル
+ROM\12\81.DAT,チョコボのハミング
+ROM\12\82.DAT,光明のファンタジア
+ROM\12\83.DAT,小話のオペレッタ
+ROM\12\84.DAT,腹話のオペレッタ
+ROM\12\85.DAT,道化のオペレッタ
+ROM\12\86.DAT,黄金のカプリチオ
+ROM\12\87.DAT,献身のセレナーデ
+ROM\12\88.DAT,破邪のロンド
+ROM\12\89.DAT,ゴブリンのガボット
+ROM\12\90.DAT,サボテンダーフーガ
+ROM\12\91.DAT,モーグリのラプソディ
+ROM\12\92.DAT,冷静と情熱のアリア
+ROM\12\93.DAT,耐火カロル第一楽章
+ROM\12\94.DAT,耐寒カロル第一楽章
+ROM\12\95.DAT,耐風カロル第一楽章
+ROM\12\96.DAT,耐震カロル第一楽章
+ROM\12\97.DAT,耐電カロル第一楽章
+ROM\12\98.DAT,耐波カロル第一楽章
+ROM\12\99.DAT,耐光カロル第一楽章
+ROM\12\100.DAT,耐闇カロル第一楽章
+ROM\12\101.DAT,耐火カロル第二楽章
+ROM\12\102.DAT,耐寒カロル第二楽章
+ROM\12\103.DAT,耐風カロル第二楽章
+ROM\12\104.DAT,耐震カロル第二楽章
+ROM\12\105.DAT,耐電カロル第二楽章
+ROM\12\106.DAT,耐波カロル第二楽章
+ROM\12\107.DAT,耐光カロル第二楽章
+ROM\12\108.DAT,耐闇カロル第二楽章
+ROM\12\109.DAT,無敵の進撃マーチ
+ROM\12\110.DAT,栄光の凱旋マーチ
+ROM\12\111.DAT,戦場のエレジー
+ROM\12\112.DAT,修羅のエレジー
+ROM\12\113.DAT,地獄のエレジー
+ROM\12\114.DAT,剛力のエチュード
+ROM\12\115.DAT,器用のエチュード
+ROM\12\116.DAT,元気のエチュード
+ROM\12\117.DAT,機敏のエチュード
+ROM\12\118.DAT,知恵のエチュード
+ROM\12\119.DAT,精神のエチュード
+ROM\12\120.DAT,魅了のエチュード
+ROM\12\121.DAT,怪力のエチュード
+ROM\12\122.DAT,妙技のエチュード
+ROM\12\123.DAT,活力のエチュード
+ROM\12\124.DAT,俊敏のエチュード
+ROM\12\125.DAT,英知のエチュード
+ROM\12\126.DAT,理力のエチュード
+ROM\12\127.DAT,魅惑のエチュード
+ROM\13\0.DAT,炎のスレノディ
+ROM\13\1.DAT,水のスレノディ
+ROM\13\2.DAT,風のスレノディ
+ROM\13\3.DAT,土のスレノディ
+ROM\13\4.DAT,雷のスレノディ
+ROM\13\5.DAT,氷のスレノディ
+ROM\13\6.DAT,光のスレノディ
+ROM\13\7.DAT,闇のスレノディ
+ROM\13\8.DAT,魔法のフィナーレ
+ROM\128\89.DAT,女神のヒムヌス
+ROM\128\90.DAT,チョコボのマズルカ
+ROM\128\91.DAT,乙女のヴィルレー
+ROM\168\3.DAT,ナイチンゲール
+ROM\168\4.DAT,トルバドゥール
+ROM\168\5.DAT,魔物のシルベント
+ROM\168\6.DAT,冒険者のダージュ
+ROM\169\46.DAT,ラプトルのマズルカ
+
+//連携
+ROM\13\9.DAT,収縮
+ROM\13\10.DAT,衝撃
+ROM\13\11.DAT,溶解
+ROM\13\12.DAT,炸裂
+ROM\13\13.DAT,振動
+ROM\13\14.DAT,貫通
+ROM\13\15.DAT,切断
+ROM\13\16.DAT,硬化
+ROM\13\17.DAT,重力
+ROM\13\18.DAT,分解
+ROM\13\19.DAT,湾曲
+ROM\13\20.DAT,核熱
+ROM\13\21.DAT,光
+ROM\13\22.DAT,闇
+
+//アビリティー
+ROM\15\89.DAT,バーサク
+ROM\15\90.DAT,ディフェンダー
+ROM\15\91.DAT,アグレッサー
+ROM\15\92.DAT,挑発
+ROM\15\93.DAT,集中
+ROM\15\94.DAT,回避
+ROM\15\95.DAT,チャクラ
+ROM\15\96.DAT,ためる
+ROM\15\97.DAT,かまえる
+ROM\15\98.DAT,とんずら
+ROM\15\99.DAT,かくれる / カモフラージュ
+ROM\15\100.DAT,センチネル
+ROM\15\101.DAT,ラストリゾート
+ROM\15\102.DAT,あやつる
+ROM\15\103.DAT,みやぶる
+ROM\15\104.DAT,なだめる
+//4428, kkak
+ROM\15\106.DAT,不意打ち
+ROM\15\107.DAT,インビンシブル
+ROM\15\108.DAT,ブラッドウェポン
+ROM\15\109.DAT,暗黒
+ROM\15\110.DAT,スカベンジ
+ROM\15\111.DAT,狙い撃ち
+ROM\15\112.DAT,乱れ撃ち
+ROM\15\113.DAT,心眼
+ROM\15\114.DAT,黙想
+//4438,resa
+//4439,ryuu
+ROM\15\117.DAT,ウォークライ
+ROM\15\118.DAT,ホーリーサークル
+ROM\15\119.DAT,アルケインサークル
+ROM\15\120.DAT,エンシェントサークル
+ROM\15\121.DAT,護摩の守護円
+ROM\15\122.DAT,マイティストライク
+ROM\15\123.DAT,百烈拳
+ROM\15\124.DAT,女神の祝福
+ROM\15\125.DAT,魔力の泉
+ROM\15\126.DAT,連続魔
+ROM\15\127.DAT,絶対回避
+ROM\16\0.DAT,使い魔
+ROM\16\1.DAT,ソウルボイス
+ROM\92\109.DAT,精霊の印
+ROM\92\110.DAT,女神の印
+ROM\92\111.DAT,だまし討ち
+ROM\92\112.DAT,ペットコマンド
+ROM\92\113.DAT,いたわる
+ROM\92\114.DAT,いたわる
+ROM\95\82.DAT,かばう
+ROM\98\3.DAT,挑発 (コンフリクト)
+ROM\98\4.DAT,コンバート
+//4501,ksyo
+//4502,yada
+//4503,def2
+ROM\98\8.DAT,気孔弾
+ROM\98\9.DAT,微塵がくれ
+ROM\98\10.DAT,ペットコマンド
+//4507,zeta
+ROM\118\120.DAT,明鏡止水
+ROM\159\113.DAT,竜剣
+ROM\164\95.DAT,ブルーチェーン
+ROM\164\96.DAT,ブルーバースト
+ROM\164\97.DAT,アジュールロー
+ROM\165\96.DAT,オーバードライヴ
+ROM\167\124.DAT,ダークシール
+ROM\167\125.DAT,ディアボリクアイ
+ROM\167\126.DAT,フェラルハウル
+ROM\167\127.DAT,K.インスティンクト
+ROM\168\7.DAT,フィールティ
+ROM\168\8.DAT,シバルリー
+ROM\168\9.DAT,ステルスショット
+ROM\168\10.DAT,フラッシーショット
+ROM\168\11.DAT,士気昂揚
+ROM\168\12.DAT,アンゴン
+ROM\168\62.DAT,ウォリアーチャージ
+ROM\168\63.DAT,マントラ
+ROM\168\64.DAT,無想無念
+ROM\168\65.DAT,マーター
+ROM\168\66.DAT,デヴォーション
+ROM\168\67.DAT,フェイント
+ROM\168\68.DAT,アサシンチャージ
+ROM\170\24.DAT,ナイチンゲール
+ROM\170\25.DAT,トルバドゥール
+ROM\170\80.DAT,八双
+ROM\170\81.DAT,星眼
+
+//アイテム
+ROM\16\41.DAT,毒治癒
+ROM\16\41.DAT,毒治癒
+ROM\16\42.DAT,麻痺治癒
+ROM\16\43.DAT,暗闇治癒
+ROM\16\44.DAT,静寂治癒
+ROM\16\45.DAT,石化治癒
+ROM\16\46.DAT,病気治癒
+ROM\16\47.DAT,呪い治癒
+ROM\16\48.DAT,HP回復
+ROM\16\49.DAT,MP回復
+//4922,chr_
+ROM\16\51.DAT,白魔法スクロール
+ROM\16\52.DAT,黒魔法スクロール
+ROM\16\53.DAT,召喚魔法スクロール
+ROM\16\54.DAT,忍術スクロール
+ROM\16\55.DAT,歌スクロール
+ROM\16\56.DAT,水のクリスタル
+ROM\16\57.DAT,風のクリスタル
+ROM\16\58.DAT,炎のクリスタル
+ROM\16\59.DAT,土のクリスタル
+ROM\16\60.DAT,雷のクリスタル
+ROM\16\61.DAT,氷のクリスタル
+ROM\16\62.DAT,光のクリスタル
+ROM\16\63.DAT,闇のクリスタル
+ROM\16\64.DAT,AGIアップ
+ROM\16\65.DAT,DEXアップ
+ROM\16\66.DAT,INTアップ
+ROM\16\67.DAT,MNDアップ
+ROM\16\68.DAT,STRアップ
+ROM\16\69.DAT,VITアップ
+ROM\16\70.DAT,ポーション
+ROM\16\71.DAT,ハイポーション
+ROM\16\72.DAT,エーテル
+ROM\16\73.DAT,ハイエーテル
+ROM\16\74.DAT,エリクサー
+ROM\92\98.DAT,クラッカー
+ROM\92\99.DAT,ツインクルシャワー
+ROM\92\100.DAT,リトルコメット
+ROM\92\115.DAT,炎の塊
+ROM\92\116.DAT,水の塊
+ROM\92\117.DAT,風の塊
+ROM\92\118.DAT,土の塊
+ROM\92\119.DAT,氷の塊
+ROM\92\120.DAT,雷の塊
+ROM\92\121.DAT,闇の塊
+ROM\92\122.DAT,光の塊
+ROM\119\89.DAT,崑崙八仙
+ROM\119\90.DAT,金剛稲穂
+ROM\119\91.DAT,冥府独楽
+ROM\119\92.DAT,エアボーン
+ROM\172\85.DAT,ポップスター
+ROM\172\86.DAT,ブリリアントスノー
+ROM\172\87.DAT,スパークルハンド
+ROM\128\97.DAT,エアライダー
+//4967,mes 
+ROM\131\10.DAT,桜花爛漫
+ROM\172\89.DAT,ル・パピヨン
+ROM\136\79.DAT,クラクラー
+ROM\136\79.DAT,クラクラー
+ROM\143\4.DAT,祭団扇
+ROM\143\5.DAT,夏団扇
+ROM\143\6.DAT,狐面
+//4976,eras
+//4977,eras
+//4978,eras
+//4979,tp_d
+ROM\155\108.DAT,毒
+ROM\155\109.DAT,麻痺
+ROM\155\110.DAT,暗闇
+ROM\155\111.DAT,静寂
+ROM\155\112.DAT,睡眠
+ROM\155\113.DAT,石化
+ROM\155\114.DAT,病気
+ROM\155\115.DAT,呪い
+//4988,all_
+//4989,all_
+//4990,all_
+ROM\155\119.DAT,テレポ
+ROM\155\120.DAT,デジョン
+//4993,mp_u
+//4994,mg_p
+ROM\157\63.DAT,AGIダウン
+ROM\157\64.DAT,DEXダウン
+ROM\157\65.DAT,INTダウン
+ROM\157\66.DAT,MNDダウン
+ROM\157\67.DAT,STRダウン
+ROM\157\68.DAT,VITダウン
+//5001,ethe
+//5002,remo
+ROM\157\71.DAT,ストーン
+ROM\157\72.DAT,ファイア
+ROM\157\73.DAT,ブリザド
+ROM\157\74.DAT,サンダー
+ROM\168\13.DAT,ダイス
+ROM\169\76.DAT,伊達提灯
+ROM\169\107.DAT,無鉄砲
+
+//その他
+ROM\12\9.DAT,デジョン (イベント)
+ROM\136\53.DAT,バリスタ: 開始
+ROM\136\54.DAT,バリスタ: 勝利
+ROM\136\55.DAT,バリスタ: 敗北
+ROM\92\107.DAT,シグネット
+ROM\13\34.DAT,レベルダウン
+ROM\13\35.DAT,レベルアップ
+ROM\16\100.DAT,ジョブチェンジ
+ROM\16\101.DAT,バストゥーク ランク１
+ROM\16\101.DAT,バストゥーク ランク１
+ROM\16\102.DAT,バストゥーク ランク２
+ROM\16\103.DAT,バストゥーク ランク３
+ROM\16\104.DAT,バストゥーク ランク４
+ROM\16\105.DAT,バストゥーク ランク５
+ROM\16\106.DAT,バストゥーク ランク６
+ROM\16\107.DAT,バストゥーク ランク７
+ROM\16\108.DAT,バストゥーク ランク８
+ROM\16\109.DAT,バストゥーク ランク９
+ROM\16\110.DAT,バストゥーク ランク１０
+ROM\16\111.DAT,バストゥーク ランク１１
+ROM\16\112.DAT,バストゥーク ランク１２
+ROM\16\113.DAT,バストゥーク ランク１３
+ROM\16\114.DAT,バストゥーク ランク１４
+ROM\16\115.DAT,バストゥーク ランク１５
+ROM\16\116.DAT,ウィンダス ランク１
+ROM\16\117.DAT,ウィンダス ランク２
+ROM\16\118.DAT,ウィンダス ランク３
+ROM\16\119.DAT,ウィンダス ランク４
+ROM\16\120.DAT,ウィンダス ランク５
+ROM\16\121.DAT,ウィンダス ランク６
+ROM\16\122.DAT,ウィンダス ランク７
+ROM\16\123.DAT,ウィンダス ランク８
+ROM\16\124.DAT,ウィンダス ランク９
+ROM\16\125.DAT,ウィンダス ランク１０
+ROM\16\126.DAT,ウィンダス ランク１１
+ROM\16\127.DAT,ウィンダス ランク１２
+ROM\17\0.DAT,ウィンダス ランク１３
+ROM\17\1.DAT,ウィンダス ランク１４
+ROM\17\2.DAT,ウィンダス ランク１５
+ROM\17\3.DAT,サンドリア ランク１
+ROM\17\4.DAT,サンドリア ランク２
+ROM\17\5.DAT,サンドリア ランク３
+ROM\17\6.DAT,サンドリア ランク４
+ROM\17\7.DAT,サンドリア ランク５
+ROM\17\8.DAT,サンドリア ランク６
+ROM\17\9.DAT,サンドリア ランク７
+ROM\17\10.DAT,サンドリア ランク８
+ROM\17\11.DAT,サンドリア ランク９
+ROM\17\12.DAT,サンドリア ランク１０
+ROM\17\13.DAT,サンドリア ランク１１
+ROM\17\14.DAT,サンドリア ランク１２
+ROM\17\15.DAT,サンドリア ランク１３
+ROM\17\16.DAT,サンドリア ランク１４
+ROM\17\17.DAT,サンドリア ランク１５
+ROM3\8\30.DAT,プロマシア ミッション
+ROM3\9\69.DAT,プロマシア ミッション
+ROM3\9\70.DAT,プロマシア ミッション
+ROM3\9\71.DAT,プロマシア ミッション
+ROM3\9\72.DAT,プロマシア ミッション
+ROM3\9\73.DAT,プロマシア ミッション
+ROM3\9\74.DAT,プロマシア ミッション
+ROM3\9\75.DAT,プロマシア ミッション
+ROM3\10\104.DAT,プロマシア ミッション (英語)
+ROM3\10\105.DAT,プロマシア ミッション (英語)
+ROM3\10\106.DAT,プロマシア ミッション (英語)
+ROM3\10\107.DAT,プロマシア ミッション (英語)
+ROM3\9\70.DAT,プロマシア ミッション (英語)
+ROM3\9\71.DAT,プロマシア ミッション (英語)
+ROM3\9\72.DAT,プロマシア ミッション (英語)
+ROM3\9\73.DAT,プロマシア ミッション (英語)
+ROM\147\120.DAT,プロマシア タイトル
+ROM\147\121.DAT,プロマシア タイトル (英語)
+ROM\160\127.DAT,ブレンナー: 開始
+ROM\161\0.DAT,ブレンナー: 勝利
+ROM\161\1.DAT,ブレンナー: 敗北
