@@ -1,9 +1,9 @@
 // =============================================================================
-// palladium_main.cpp -- reconstructed entry point of ffxitool5.exe
-// Original binary : ffxitool5.exe ("FFXITool5", internal project name "Palladium")
-// PE32 x86, built 2008-02-05, PDB: c:\MYDEV\ffxitools\Release\Palladium.pdb
+// palladium_main.cpp -- reconstructed entry point of Palladium .exe
+// Original binary : Palladium .exe ("Palladium ", internal project name "Palladium")
+// PE32 x86, built 2008-02-05, PDB: c:\MYDEV\Palladium s\Release\Palladium.pdb
 // version string: Ver.8.02.05.0
-// Reconstructed : from Ghidra 12.2 decompilation of ffxitool5.exe, using the
+// Reconstructed : from Ghidra 12.2 decompilation of Palladium .exe, using the
 // shared modules in old_src/ (ffxi.cpp, ffxidx3d.cpp, Selenium.cpp)
 // as references.
 // Direct3D 9 port : the original used Direct3D 8 (d3d8.h / d3dx8math.h) and
@@ -49,7 +49,7 @@ int LoadEffect(void)
 
     if (g_effectIndex < 0 || g_effectIndex >= g_effectNameCount) {
         char title[512];
-        wsprintfA(title, "FFXITool5 %s %s", "", FFXITOOL_VERSION);
+        wsprintfA(title, "Palladium %s %s", "", PALLADIUM_VERSION);
         SetWindowTextA(g_hwndMain, title);
         SyncPanelToCurrentEffect();
         return 0;
@@ -92,9 +92,9 @@ int LoadEffect(void)
                 lstrcpynA(g_effectTitleName, name, sizeof(g_effectTitleName));
                 char title[512];
                 int dirLen = lstrlenA(g_ffxiDir);
-                wsprintfA(title, "FFXITool5 %s %s %s",
+                wsprintfA(title, "Palladium %s %s %s",
                           g_effectTitleName,
-                          g_effectFile.filename + dirLen, FFXITOOL_VERSION);
+                          g_effectFile.filename + dirLen, PALLADIUM_VERSION);
                 SetWindowTextA(g_hwndMain, title);
                 SyncPanelToCurrentEffect();
                 return 1;
@@ -105,8 +105,8 @@ int LoadEffect(void)
 
             char title[512];
             int dirLen = lstrlenA(g_ffxiDir);
-            wsprintfA(title, "FFXITool5 %s %s",
-                      g_effectFile.filename + dirLen, FFXITOOL_VERSION);
+            wsprintfA(title, "Palladium  %s %s",
+                      g_effectFile.filename + dirLen, PALLADIUM_VERSION);
             SetWindowTextA(g_hwndMain, title);
             SyncPanelToCurrentEffect();
             return 0;
@@ -114,7 +114,7 @@ int LoadEffect(void)
     }
 
     char title[512];
-    wsprintfA(title, "FFXITool5 %s %s", name, FFXITOOL_VERSION);
+    wsprintfA(title, "Palladium  %s %s", name, PALLADIUM_VERSION);
     SetWindowTextA(g_hwndMain, title);
     SyncPanelToCurrentEffect();
     return 0;

@@ -179,7 +179,7 @@ BOOL EffectElementC::Draw(float t)
 
     // Safety bounds: the original binary assumes the 2008-era type-0x1F
     // layout. Newer FFXI data can contain indices outside the loaded file
-    // (the original ffxitool5.exe also crashes with C0000005 there), so skip
+    // (the original Palladium .exe also crashes with C0000005 there), so skip
     // such vertices instead of faulting.
     const BYTE* fileStart = g_effectFile.pdat;
     const BYTE* fileEnd   = (fileStart ? fileStart + g_effectFile.dwSize : NULL);

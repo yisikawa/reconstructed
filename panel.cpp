@@ -46,7 +46,16 @@ void PopulatePanelList(int categoryIndex)
     const EffectCategory* cat = &g_categories[categoryIndex];
     for (int i = 0; i < cat->count; i++) {
         const EffectNameEntry* e = &g_effectNames[cat->first + i];
-        SendMessageA(g_hwndEffectList, LB_ADDSTRING, 0, (LPARAM)e->name);
+        // Display "ROM\10\9 ケアル" (DAT path without .DAT + name).
+        char display[sizeof(e->path) + sizeof(e->name) + 2];
+        lstrcpynA(display, e->path, (int)sizeof(display));
+        int len = lstrlenA(display);
+        if (len > 4 && _stricmp(display + len - 4, ".DAT") == 0) {
+            display[len - 4] = '\0';
+        }
+        lstrcatA(display, " ");
+        lstrcatA(display, e->name);
+        SendMessageA(g_hwndEffectList, LB_ADDSTRING, 0, (LPARAM)display);
     }
 }
 

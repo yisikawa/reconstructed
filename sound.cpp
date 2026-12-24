@@ -6,7 +6,7 @@ LPDIRECTSOUNDBUFFER g_pDSP = NULL;
 BOOL                g_bDSOK = FALSE;
 
 // =============================================================================
-// Sound module (from old_src/Selenium.cpp, class-ified in ffxitool5)
+// Sound module (from old_src/Selenium.cpp, class-ified in Palladium )
 // vtable layout: [0] deleting dtor, [1] InitPlayback,
 // [2] FirstFill, [3] ReadData, [4] ThreadProc, [5] SaveWaveData
 // =============================================================================
