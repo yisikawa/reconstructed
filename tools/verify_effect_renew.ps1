@@ -20,11 +20,46 @@ public static class EffectRenewWin {
 "@
 
 $WM_KEYDOWN      = 0x100
+$WM_COMMAND      = 0x111
+$CB_SETCURSEL    = 0x14E
+$CBN_SELCHANGE   = 1
 $LB_GETCOUNT     = 0x18B
 $LB_GETCURSEL    = 0x188
+$LB_SETCURSEL    = 0x186
 $LB_GETTEXT      = 0x189
 $LB_GETTEXTLEN   = 0x18A
+$LBN_SELCHANGE   = 1
+$IDC_PANEL_CATEGORY = 2001
 $IDC_PANEL_LIST  = 2002
+
+# Parse effect_renew.txt into per-category entry counts so a row index can be
+# selected through the panel UI (category combo + listbox).
+$script:categories = @()
+$inEffectInfo = $false
+$currentCat = -1
+foreach ($line in [IO.File]::ReadAllLines($EffectList, [System.Text.Encoding]::UTF8)) {
+  if ($line.StartsWith("//")) {
+    if ($inEffectInfo) {
+      $rest = $line.Substring(2)
+      if ($rest.Length -gt 0 -and -not $rest.Contains(",")) {
+        $script:categories += @{ First = 0; Count = 0 }
+        $currentCat = $script:categories.Count - 1
+      }
+    }
+    continue
+  }
+  if ($line.StartsWith("*")) {
+    $inEffectInfo = $line.StartsWith("*EFFECT INFO")
+  } elseif ($inEffectInfo -and $line.Contains(",") -and $currentCat -ge 0) {
+    $cat = $script:categories[$currentCat]
+    if ($cat.Count -eq 0) {
+      $total = 0
+      for ($i = 0; $i -lt $currentCat; $i++) { $total += $script:categories[$i].Count }
+      $cat.First = $total
+    }
+    $cat.Count++
+  }
+}
 
 $script:fail = 0
 function Check([bool]$cond, [string]$name) {
@@ -100,9 +135,7 @@ function Remove-CaseWorkDir([string]$dir) {
   Write-Output "WARN: 一時ディレクトリを削除できなかった: $dir"
 }
 
-function Start-CaseApp([string]$workDir, [string]$iniContent, [int]$timeoutMs) {
-  $iniPath = Join-Path $workDir "ffxitool.ini"
-  [IO.File]::WriteAllText($iniPath, $iniContent, [System.Text.Encoding]::ASCII)
+function Start-CaseApp([string]$workDir, [int]$timeoutMs) {
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
   $proc = Start-Process -FilePath (Join-Path $workDir "palladium.exe") -WorkingDirectory $workDir -PassThru
   $main = [IntPtr]::Zero
@@ -114,6 +147,7 @@ function Start-CaseApp([string]$workDir, [string]$iniContent, [int]$timeoutMs) {
   }
   $remain = [Math]::Max(0, $timeoutMs - [int]$sw.ElapsedMilliseconds)
   $panel = Wait-Window "PalladiumPanel" $remain
+  $combo = [IntPtr]::Zero
   $list = [IntPtr]::Zero
   if ($panel -ne [IntPtr]::Zero) {
     # Wait for the panel to initialize: list control created and populated,
@@ -130,17 +164,35 @@ function Start-CaseApp([string]$workDir, [string]$iniContent, [int]$timeoutMs) {
       Start-Sleep -Milliseconds 50
     }
     if ($list -eq [IntPtr]::Zero) { $list = [EffectRenewWin]::GetDlgItem($panel, $IDC_PANEL_LIST) }
+    $combo = [EffectRenewWin]::GetDlgItem($panel, $IDC_PANEL_CATEGORY)
   }
-  return @{ Proc = $proc; Main = $main; Panel = $panel; List = $list; Sw = $sw }
+  return @{ Proc = $proc; Main = $main; Panel = $panel; Combo = $combo; List = $list; Sw = $sw; WorkDir = $workDir }
 }
 
-function Invoke-Case([string]$name, [string]$ini, [scriptblock]$body) {
+function Select-EffectRow($app, [int]$row) {
+  if ($app.Panel -eq [IntPtr]::Zero -or $app.Combo -eq [IntPtr]::Zero -or $app.List -eq [IntPtr]::Zero) { return $false }
+  for ($c = 0; $c -lt $script:categories.Count; $c++) {
+    $cat = $script:categories[$c]
+    if ($row -ge $cat.First -and $row -lt ($cat.First + $cat.Count)) {
+      $rel = $row - $cat.First
+      [void][EffectRenewWin]::SendMessageA($app.Combo, $CB_SETCURSEL, [IntPtr]$c, [IntPtr]::Zero)
+      [void][EffectRenewWin]::SendMessageA($app.Panel, $WM_COMMAND, [IntPtr](($CBN_SELCHANGE -shl 16) -bor $IDC_PANEL_CATEGORY), $app.Combo)
+      [void][EffectRenewWin]::SendMessageA($app.List, $LB_SETCURSEL, [IntPtr]$rel, [IntPtr]::Zero)
+      [void][EffectRenewWin]::SendMessageA($app.Panel, $WM_COMMAND, [IntPtr](($LBN_SELCHANGE -shl 16) -bor $IDC_PANEL_LIST), $app.List)
+      Start-Sleep -Milliseconds 500
+      return $true
+    }
+  }
+  return $false
+}
+
+function Invoke-Case([string]$name, [scriptblock]$body) {
   Write-Output "=== $name ==="
   $dir = $null
   $app = $null
   try {
     $dir = New-CaseWorkDir
-    $app = Start-CaseApp $dir $ini $TimeoutMs
+    $app = Start-CaseApp $dir $TimeoutMs
     Check ($app.Main -ne [IntPtr]::Zero) "$name メインウィンドウが見つかる"
     if ($app.Main -ne [IntPtr]::Zero) {
       & $body $app
@@ -173,8 +225,8 @@ $expectedKearu = 'FFXITool5 ケアル ROM\10\9.DAT Ver.8.02.05.0'
 if (-not (Test-Path -LiteralPath $Exe)) { Write-Output "FAIL: exe が見つからない: $Exe"; exit 1 }
 if (-not (Test-Path -LiteralPath $EffectList)) { Write-Output "FAIL: effect_renew.txt が見つからない: $EffectList"; exit 1 }
 
-# ケース 1: 既定 (PANEL_INDEX なし) は行 0 = ケアル
-Invoke-Case "1" "[GENERIC]`r`nLEVEL=1`r`n" {
+# ケース 1: 既定は行 0 = ケアル、パネルは表示
+Invoke-Case "1" {
   param($app)
   $title = Wait-Title $app.Main $expectedKearu $TimeoutMs
   Check ($title -eq $expectedKearu) "1. タイトルが '$expectedKearu' (actual='$title')"
@@ -183,54 +235,53 @@ Invoke-Case "1" "[GENERIC]`r`nLEVEL=1`r`n" {
   $row0 = $null
   if ($app.List -ne [IntPtr]::Zero) { $row0 = Get-ListText $app.List 0 }
   Check ($row0 -eq 'ケアル') "1. リスト先頭行が 'ケアル' (番号なし) (actual='$row0')"
+  Start-Sleep -Milliseconds 300
+  Check (-not (Test-Path -LiteralPath (Join-Path $app.WorkDir "ffxitool.ini"))) "1. ffxitool.ini が作成されない"
 }
 
-# ケース 2: PANEL_INDEX=47 は シェル (行 index 47)
+# ケース 2: 行 index 47 は シェル
 $expectedShell = 'FFXITool5 シェル ROM\10\56.DAT Ver.8.02.05.0'
-Invoke-Case "2" "[GENERIC]`r`nLEVEL=1`r`nPANEL=1`r`nPANEL_CATEGORY=0`r`nPANEL_INDEX=47`r`n" {
+Invoke-Case "2" {
   param($app)
+  Check (Select-EffectRow $app 47) "2. 行 47 をパネルで選択できる"
   $title = Wait-Title $app.Main $expectedShell $TimeoutMs
   Check ($title -eq $expectedShell) "2. タイトルが '$expectedShell' (actual='$title')"
   $sel = Get-SelectedListText $app
   Check ($sel.Text -eq 'シェル') "2. リストの選択行が 'シェル' (row=$($sel.Row), actual='$($sel.Text)')"
 }
 
-# ケース 3: 範囲外 PANEL_INDEX は無視され行 0 = ケアル
-Invoke-Case "3" "[GENERIC]`r`nLEVEL=1`r`nPANEL=1`r`nPANEL_CATEGORY=0`r`nPANEL_INDEX=999999`r`n" {
-  param($app)
-  $title = Wait-Title $app.Main $expectedKearu $TimeoutMs
-  Check ($title -eq $expectedKearu) "3. 不正 index は無視されタイトルが '$expectedKearu' (actual='$title')"
-}
-
 # ケース 4a: 同じ DAT を指す行 index 664 (プロマシア ミッション)
 $expectedProma = 'FFXITool5 プロマシア ミッション ROM3\9\70.DAT Ver.8.02.05.0'
-Invoke-Case "4a" "[GENERIC]`r`nLEVEL=1`r`nPANEL=1`r`nPANEL_INDEX=664`r`n" {
+Invoke-Case "4a" {
   param($app)
+  Check (Select-EffectRow $app 664) "4a. 行 664 をパネルで選択できる"
   $title = Wait-Title $app.Main $expectedProma $TimeoutMs
   Check ($title -eq $expectedProma) "4a. タイトルが '$expectedProma' (actual='$title')"
 }
 
 # ケース 4b: 同じ DAT を指す行 index 674 (プロマシア ミッション (英語))
 $expectedPromaEn = 'FFXITool5 プロマシア ミッション (英語) ROM3\9\70.DAT Ver.8.02.05.0'
-Invoke-Case "4b" "[GENERIC]`r`nLEVEL=1`r`nPANEL=1`r`nPANEL_INDEX=674`r`n" {
+Invoke-Case "4b" {
   param($app)
+  Check (Select-EffectRow $app 674) "4b. 行 674 をパネルで選択できる"
   $title = Wait-Title $app.Main $expectedPromaEn $TimeoutMs
   Check ($title -eq $expectedPromaEn) "4b. タイトルが '$expectedPromaEn' (actual='$title')"
 }
 
 # ケース 5a: 末尾行 index 682 で k を送っても生存・タイトル不変
 $expectedLast = 'FFXITool5 ブレンナー: 敗北 ROM\161\1.DAT Ver.8.02.05.0'
-Invoke-Case "5a" "[GENERIC]`r`nLEVEL=1`r`nPANEL=1`r`nPANEL_INDEX=682`r`n" {
+Invoke-Case "5a" {
   param($app)
+  Check (Select-EffectRow $app 682) "5a. 行 682 をパネルで選択できる"
   $title = Wait-Title $app.Main $expectedLast $TimeoutMs
-  Check ($title -eq $expectedLast) "5a. 起動時タイトルが行 682 の '$expectedLast' (actual='$title')"
+  Check ($title -eq $expectedLast) "5a. 選択後タイトルが行 682 の '$expectedLast' (actual='$title')"
   $r = Send-KeyAndReadTitle $app 0x6B
   Check $r.Alive "5a. k キー送信後もプロセスが生存している"
   Check ($r.After -eq $r.Before) "5a. 末尾で k キー送信後もタイトル不変 (before='$($r.Before)', after='$($r.After)')"
 }
 
 # ケース 5b: 先頭行 index 0 で m を送っても生存・タイトル不変
-Invoke-Case "5b" "[GENERIC]`r`nLEVEL=1`r`nPANEL=1`r`nPANEL_INDEX=0`r`n" {
+Invoke-Case "5b" {
   param($app)
   $title = Wait-Title $app.Main $expectedKearu $TimeoutMs
   Check ($title -eq $expectedKearu) "5b. 起動時タイトルが行 0 の '$expectedKearu' (actual='$title')"

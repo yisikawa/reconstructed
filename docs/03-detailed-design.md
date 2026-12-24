@@ -378,15 +378,11 @@ pp.AutoDepthStencilFormat = D3DFMT_D16;
 pp.BackBufferCount = 1;
 pp.hDeviceWindow = hwnd;
 // 元: D3DPRESENT_PARAMETERS の hDeviceWindow 設定（D3D8→D3D9 で型のみ変更）
-flgSoft = GetPrivateProfileIntA("GENERIC","LEVEL",1,".\\ffxitool.ini");
-wsprintfA(buff,"%d",flgSoft);
-WritePrivateProfileStringA("GENERIC","LEVEL",buff,".\\ffxitool.ini");
 CreateDevice(HAL, HW) → 失敗なら HAL, SW → 失敗なら REF, SW
 // 元 D3D8 も同じ 3 段フォールバック（HAL+HW → HAL+SW → REF+SW）
 GetDeviceCaps(&g_d3dCaps);
 g_bSetupOK = TRUE; return TRUE;
 ```
-- `ini` の `LEVEL` は読み書きされるがデバイス選択には**使われない**（元実装も同様）。
 - `Direct3DCreate9` 失敗は元・再構築とも検査して FALSE を返す（GetAdapterDisplayMode 失敗も同様）。
 
 #### `CreatTex(dat)` (0x401580)

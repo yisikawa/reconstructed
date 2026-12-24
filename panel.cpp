@@ -4,7 +4,6 @@ HWND  g_hwndPanel      = NULL;
 HWND  g_hwndSchedule   = NULL;
 HFONT g_hFontPanel     = NULL;
 bool  g_panelUpdating  = false;
-int   g_panelInitialCategory = -1;
 
 static HWND  g_hwndCategory   = NULL;
 static HWND  g_hwndEffectList = NULL;
@@ -125,45 +124,6 @@ static void LayoutEffectPanel(HWND hWnd)
     MoveWindow(g_hwndEffectList, 8, 70, cw - 16, ch - 78, TRUE);
 }
 
-// Read an integer from [GENERIC] of .\ffxitool.ini. Non-numeric or empty
-// values fall back to defaultValue (GetPrivateProfileIntA would return 0).
-int ReadPanelIniInt(const char* key, int defaultValue)
-{
-    char buf[64];
-    buf[0] = '\0';
-    GetPrivateProfileStringA("GENERIC", key, "", buf, (DWORD)sizeof(buf), ".\\ffxitool.ini");
-    const char* p = buf;
-    while (*p == ' ' || *p == '\t') p++;
-    bool neg = false;
-    if (*p == '+' || *p == '-') {
-        neg = (*p == '-');
-        p++;
-    }
-    if (*p < '0' || *p > '9') return defaultValue;
-    long val = 0;
-    while (*p >= '0' && *p <= '9') {
-        val = val * 10 + (*p - '0');
-        if (val > 100000000L) return defaultValue;
-        p++;
-    }
-    while (*p == ' ' || *p == '\t') p++;
-    if (*p != '\0') return defaultValue;
-    return neg ? (int)-val : (int)val;
-}
-
-void SavePanelState(void)
-{
-    if (!g_hwndPanel) return;
-    WritePrivateProfileStringA("GENERIC", "PANEL",
-                               IsWindowVisible(g_hwndPanel) ? "1" : "0",
-                               ".\\ffxitool.ini");
-    char buf[32];
-    wsprintfA(buf, "%d", g_panelCategory);
-    WritePrivateProfileStringA("GENERIC", "PANEL_CATEGORY", buf, ".\\ffxitool.ini");
-    wsprintfA(buf, "%d", g_effectIndex);
-    WritePrivateProfileStringA("GENERIC", "PANEL_INDEX", buf, ".\\ffxitool.ini");
-}
-
 void ToggleEffectPanel(void)
 {
     if (!g_hwndPanel) return;
@@ -174,7 +134,6 @@ void ToggleEffectPanel(void)
         CheckMenuItem(g_hMenuMain, IDM_TOGGLE_PANEL,
                       MF_BYCOMMAND | (vis ? MF_UNCHECKED : MF_CHECKED));
     }
-    SavePanelState();
 }
 
 LRESULT CALLBACK PanelWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -185,12 +144,11 @@ LRESULT CALLBACK PanelWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
         return 0;
 
     case WM_CLOSE:
-        // Keep the palette window alive; just hide it and sync menu/ini.
+        // Keep the palette window alive; just hide it and sync menu.
         ShowWindow(hWnd, SW_HIDE);
         if (g_hMenuMain) {
             CheckMenuItem(g_hMenuMain, IDM_TOGGLE_PANEL, MF_BYCOMMAND | MF_UNCHECKED);
         }
-        SavePanelState();
         return 0;
 
     case WM_COMMAND: {
@@ -214,7 +172,6 @@ LRESULT CALLBACK PanelWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
                     ApplyPanelEffect(cat->first + sel);
                 }
             }
-            SavePanelState();
             return 0;
         }
         if (id == IDC_PANEL_CATEGORY && code == CBN_SELCHANGE) {
@@ -231,7 +188,6 @@ LRESULT CALLBACK PanelWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
                 }
                 g_panelUpdating = false;
             }
-            SavePanelState();
             return 0;
         }
         return 0;
@@ -246,7 +202,7 @@ LRESULT CALLBACK PanelWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam
     }
 }
 
-void CreateEffectPanel(HINSTANCE hInstance, bool visible)
+void CreateEffectPanel(HINSTANCE hInstance)
 {
     g_hFontPanel = CreateFontA(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
                                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
@@ -292,9 +248,7 @@ void CreateEffectPanel(HINSTANCE hInstance, bool visible)
         for (int i = 0; i < g_categoryCount; i++) {
             SendMessageA(g_hwndCategory, CB_ADDSTRING, 0, (LPARAM)g_categories[i].name);
         }
-        if (g_panelInitialCategory >= 0 && g_panelInitialCategory < g_categoryCount) {
-            g_panelCategory = g_panelInitialCategory;
-        } else if (g_effectIndex >= 0 && g_effectIndex < g_effectNameCount &&
+        if (g_effectIndex >= 0 && g_effectIndex < g_effectNameCount &&
                    g_effectNames[g_effectIndex].category >= 0 &&
                    g_effectNames[g_effectIndex].category < g_categoryCount) {
             g_panelCategory = g_effectNames[g_effectIndex].category;
@@ -315,12 +269,9 @@ void CreateEffectPanel(HINSTANCE hInstance, bool visible)
     }
     LayoutEffectPanel(g_hwndPanel);
     PositionEffectPanel();
-    if (visible) {
-        ShowWindow(g_hwndPanel, SW_SHOWNOACTIVATE);
-    }
+    ShowWindow(g_hwndPanel, SW_SHOWNOACTIVATE);
     if (g_hMenuMain) {
-        CheckMenuItem(g_hMenuMain, IDM_TOGGLE_PANEL,
-                      MF_BYCOMMAND | (visible ? MF_CHECKED : MF_UNCHECKED));
+        CheckMenuItem(g_hMenuMain, IDM_TOGGLE_PANEL, MF_BYCOMMAND | MF_CHECKED);
     }
 }
 

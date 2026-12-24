@@ -241,7 +241,6 @@ extern HWND                g_hwndPanel;
 extern HWND                g_hwndSchedule;
 extern HFONT               g_hFontPanel;
 extern bool                g_panelUpdating;
-extern int                 g_panelInitialCategory;
 
 // -----------------------------------------------------------------------------
 // Function prototypes
@@ -301,10 +300,8 @@ void PopulatePanelList(int categoryIndex);
 void ApplyPanelEffect(int effectIndex);
 const char* PanelSelectedNameForEffect(int effectIndex);
 void SyncPanelToCurrentEffect(void);
-int ReadPanelIniInt(const char* key, int defaultValue);
-void SavePanelState(void);
 void ToggleEffectPanel(void);
-void CreateEffectPanel(HINSTANCE hInstance, bool visible);
+void CreateEffectPanel(HINSTANCE hInstance);
 void CreateMainMenu(void);
 LRESULT CALLBACK PanelWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 

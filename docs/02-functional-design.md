@@ -36,7 +36,7 @@
 
 ### F-01 起動・初期化
 
-- **入力**: コマンドライン（未使用）、レジストリ、`effect.txt`、`ffxitool.ini`
+- **入力**: コマンドライン（未使用）、レジストリ、`effect.txt`
 - **処理**:
   1. `InitFFXIDataFolder` で FFXI フォルダ取得
   2. `CreateFontA(12, 0, 0, 0, 0, 0, 0, 0, 1 /*DEFAULT_CHARSET*/, 0, 0, 0, 0x30, "Arial")`
@@ -56,7 +56,6 @@
   - 元: `Direct3D8の初期化に失敗・・(- -)`（0x430444）
   - 再構築: `Direct3D9の初期化に失敗・・(- -)`
 - **DS 失敗時メッセージ**: `DirectSound8の初期化に失敗・・(- -)`
-- **`ffxitool.ini` 副作用**: `InitD3D` が `GetPrivateProfileIntA("GENERIC","LEVEL",1,".\\ffxitool.ini")` で読み取り、同じ値を `WritePrivateProfileStringA` で書き戻す。**値はデバイス種別に使用されない**（元実装は常に HAL HW→SW→REF フォールバック）。
 - **現状**: ビルド・起動・タイトル表示確認済み
 
 ### F-02 ウィンドウ・キー入力（WndProc）

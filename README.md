@@ -34,10 +34,9 @@
 | `effect_renew.txt` | エフェクト定義 (`*EFFECT INFO`、UTF-8)。各行は `path,name`（`ROM\10\9.DAT,ケアル` のような相対 DAT パス + 名前、番号なし）。`*EFFECT INFO` 内の `//` 行のうちカンマを含まない行はエフェクトパネルのカテゴリ名になる（`//2910,br_s` のようなカンマ付きのコメントアウト行は無視）。アプリはこのファイルのパスを直接開き、VTABLE/FTABLE は使用しない |
 | `effect.txt` | 旧形式のエフェクト名定義 (`id,name`)。`tools/convert_effect_list.ps1` で `effect_renew.txt` に変換する。アプリからは読み込まない |
 | `tools/convert_effect_list.ps1` | `effect.txt` と VTABLE/FTABLE から `effect_renew.txt` (`path,name`) を生成する変換スクリプト（変換時のみ VTABLE/FTABLE を参照） |
-| `ffxitool.ini` | `[GENERIC]` セクションの設定ファイル（`LEVEL` はデバイス選択に未使用。`PANEL` / `PANEL_CATEGORY` / `PANEL_INDEX` はエフェクトパネルの状態保存用） |
-| `tools/verify_effect_renew.ps1` | `effect_renew.txt` パス直読み（タイトル・`PANEL_INDEX` 復元・パネル表示・`k`/`m` の端での停止）を検証する PowerShell スクリプト |
+| `tools/verify_effect_renew.ps1` | `effect_renew.txt` パス直読み（タイトル・パネル表示・`k`/`m` の端での停止）を検証する PowerShell スクリプト |
 | `tools/verify_window.ps1` | 起動・タイトル・GREEN ピクセル数・キー切替・終了を検証する PowerShell スクリプト |
-| `tools/verify_panel.ps1` | エフェクトパネル（パレット表示・カテゴリ/一覧・即時反映・メニュー切替・メイン移動追従・`ffxitool.ini` 永続化・`k` キーとの同期）を自動検証する PowerShell スクリプト |
+| `tools/verify_panel.ps1` | エフェクトパネル（パレット表示・カテゴリ/一覧・即時反映・メニュー切替・メイン移動追従・`k` キーとの同期）を自動検証する PowerShell スクリプト |
 | `docs/01-basic-design.md` / `02-functional-design.md` / `03-detailed-design.md` | 基本設計・機能設計・詳細設計 |
 | `docs/superpowers/plans/2026-12-22-palladium-dx9-fixes.md` (+ `.ja.md`) | 実装計画 |
 | `docs/superpowers/plans/2026-12-23-palladium-refactor.md` | リファクタリング実装計画 |
@@ -79,7 +78,7 @@ cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
 エフェクト一覧は `effect_renew.txt` を UTF-8 で記述します (`*EFFECT INFO` セクション、各行 `path,name`)。
 アプリは選択行の `path` を FFXI フォルダからの相対パスとして直接開き、VTABLE/FTABLE は使用しません。
 `effect_renew.txt` が無い・空の場合もクラッシュせずエフェクト未読み込みとして起動します。
-本フォルダには `effect_renew.txt` と `ffxitool.ini` を同梱しているため、`reconstructed` フォルダ単体
+本フォルダには `effect_renew.txt` を同梱しているため、`reconstructed` フォルダ単体
 （`palladium.exe` をこのフォルダから実行）で動作します。検証スクリプト
 `tools\verify_window.ps1` も既定でこのフォルダをカレントディレクトリとして起動します。
 
@@ -108,19 +107,9 @@ cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
   同じ DAT パスを指す行が複数あっても、行ごとに名前が保存・復元されます。
 - **キーボード操作との関係**: パレットにフォーカスがある間は、メインウィンドウの `k` / `m` / `Space` は効きません
   （エフェクト表示領域をクリックするとメインフォーカスに戻ります）。
-  逆にメイン側で `k` / `m` でエフェクトを切り替えた場合は、パネルのカテゴリ・選択行が追従します
-  （この追従では `ffxitool.ini` は更新されません）。
-- **設定の保存 (`ffxitool.ini` の `[GENERIC]` セクション)**
-
-  | キー | 内容 | 既定値 |
-  |---|---|---|
-  | `PANEL` | パネル表示状態（1=表示, 0=非表示） | 1 |
-  | `PANEL_CATEGORY` | 選択中カテゴリの 0 始まり番号（範囲外・不正値は無視） | 現在のエフェクトを含むカテゴリ（無ければ 0） |
-  | `PANEL_INDEX` | 最後に選んだ行の 0 始まりインデックス（`effect_renew.txt` のエントリ行番号）。起動時に範囲内かつカテゴリ所属ならその行を読み込む | なし（未指定・不正時は行 0 = ケアル） |
-
-  値はパネルの表示切替・カテゴリ変更・項目選択のたびに書き込まれ、次回起動時に復元されます。
-  復元内容は「最後にパネル上で行った操作」を反映したものです。メイン側の `k` / `m` による
-  切替はパネルの見た目だけを追従させ、`ffxitool.ini` には書き込まれません。
+  逆にメイン側で `k` / `m` でエフェクトを切り替えた場合は、パネルのカテゴリ・選択行が追従します。
+- **状態の保存**: パネルの表示状態や選択行は保存しません。起動時は毎回パネルを表示し、
+  行 0 のエフェクトから開始します。
   自動検証は `tools\verify_panel.ps1` で実行できます。
 
 ## Direct3D 9 への移植点

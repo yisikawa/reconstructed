@@ -92,8 +92,6 @@ function Get-ListText([IntPtr]$list, [int]$index) {
   return $sb.ToString()
 }
 
-$iniPath = Join-Path $WorkDir "ffxitool.ini"
-
 function Start-TestApp {
   $st = [System.Diagnostics.Stopwatch]::StartNew()
   $proc = Start-Process -FilePath $Exe -WorkingDirectory $WorkDir -PassThru
@@ -146,18 +144,6 @@ function Wait-PanelReady([IntPtr]$panel, [IntPtr]$main, [int]$timeoutMs) {
   }
   return $false
 }
-
-function Set-IniText([string]$content) {
-  [IO.File]::WriteAllText($iniPath, $content, [System.Text.Encoding]::ASCII)
-}
-
-function Get-IniText {
-  if (-not (Test-Path -LiteralPath $iniPath)) { return "" }
-  return [IO.File]::ReadAllText($iniPath, [System.Text.Encoding]::ASCII)
-}
-
-$iniBackup = $null
-if (Test-Path -LiteralPath $iniPath) { $iniBackup = [IO.File]::ReadAllBytes($iniPath) }
 
 $p = $null
 try {
@@ -244,20 +230,15 @@ try {
       Check ($cat1 -eq "黒魔法") "3. カテゴリ[1]が '黒魔法' (actual='$cat1')"
     }
 
-    # 4. white magic list populated and 2848 シェル selected
+    # 4. white magic list populated and row 0 (ケアル) selected
     Check ($list -ne [IntPtr]::Zero) "4. エフェクトリスト(ID 2002)が存在する"
     if ($list -ne [IntPtr]::Zero) {
       $lbCount = [int][PanelWin]::SendMessageA($list, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero)
       Check ($lbCount -eq 155) "4. 白魔法リスト件数が 155 (actual=$lbCount)"
       $row0 = Get-ListText $list 0
-      Check ($row0 -eq "2801 ケアル") "4. 先頭行が '2801 ケアル' (actual='$row0')"
-      $shellIdx = -1
-      for ($i = 0; $i -lt $lbCount; $i++) {
-        if ((Get-ListText $list $i) -eq "2848 シェル") { $shellIdx = $i; break }
-      }
-      Check ($shellIdx -ge 0) "4. '2848 シェル' の行が存在する"
+      Check ($row0 -eq "ケアル") "4. 先頭行が 'ケアル' (actual='$row0')"
       $curSel = [int][PanelWin]::SendMessageA($list, $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
-      Check ($shellIdx -ge 0 -and $curSel -eq $shellIdx) "4. '2848 シェル' の行が選択中 (row=$shellIdx, sel=$curSel)"
+      Check ($curSel -eq 0) "4. 先頭行が選択中 (sel=$curSel)"
 
       # 5. switch category to 1 (黒魔法)
       [void][PanelWin]::SendMessageA($combo, $CB_SETCURSEL, [IntPtr]1, [IntPtr]::Zero)
@@ -265,25 +246,25 @@ try {
       $lbCount2 = [int][PanelWin]::SendMessageA($list, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero)
       Check ($lbCount2 -eq 141) "5. 黒魔法リスト件数が 141 (actual=$lbCount2)"
       $row0b = Get-ListText $list 0
-      Check ($row0b -eq "2944 ファイア") "5. 黒魔法先頭行が '2944 ファイア' (actual='$row0b')"
+      Check ($row0b -eq "ファイア") "5. 黒魔法先頭行が 'ファイア' (actual='$row0b')"
 
-      # 6. select first row -> title reflects 2944 ファイア
+      # 6. select first row -> title reflects ファイア
       [void][PanelWin]::SendMessageA($list, $LB_SETCURSEL, [IntPtr]0, [IntPtr]::Zero)
       [void][PanelWin]::SendMessageA($panel, $WM_COMMAND, (MakeWParam 2002 $LBN_SELCHANGE), $list)
       Start-Sleep -Milliseconds 500
       $title6 = Get-WindowText $main
-      Check ($title6.Contains("2944") -and $title6.Contains("ファイア")) "6. 先頭行選択でタイトルに 2944 と ファイア (actual='$title6')"
+      Check ($title6.Contains("ファイア")) "6. 先頭行選択でタイトルに ファイア (actual='$title6')"
 
-      # 7. select duplicate-number row 24 (2967 サンダーV) -> title contains 2967 and サンダーV
+      # 7. select duplicate-number row 24 (サンダーV) -> title contains サンダーV
       $row23 = Get-ListText $list 23
       $row24 = Get-ListText $list 24
-      Check ($row23 -eq "2967 サンダーIV" -and $row24 -eq "2967 サンダーV") "7. 行23/24 が '2967 サンダーIV' / '2967 サンダーV' (actual='$row23' / '$row24')"
+      Check ($row23 -eq "サンダーIV" -and $row24 -eq "サンダーV") "7. 行23/24 が 'サンダーIV' / 'サンダーV' (actual='$row23' / '$row24')"
       [void][PanelWin]::SendMessageA($list, $LB_SETCURSEL, [IntPtr]24, [IntPtr]::Zero)
       [void][PanelWin]::SendMessageA($panel, $WM_COMMAND, (MakeWParam 2002 $LBN_SELCHANGE), $list)
       Start-Sleep -Milliseconds 500
       $title7 = Get-WindowText $main
       $sel24 = [int][PanelWin]::SendMessageA($list, $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
-      Check ($title7.Contains("2967") -and $title7.Contains("サンダーV")) "7. 2行目選択でタイトルに 2967 と サンダーV (actual='$title7')"
+      Check ($title7.Contains("サンダーV")) "7. 2行目選択でタイトルに サンダーV (actual='$title7')"
       Check ($sel24 -eq 24) "7. 行24選択後も LB_GETCURSEL が 24 のまま (actual=$sel24)"
 
       [void][PanelWin]::SendMessageA($list, $LB_SETCURSEL, [IntPtr]23, [IntPtr]::Zero)
@@ -291,7 +272,7 @@ try {
       Start-Sleep -Milliseconds 500
       $title7b = Get-WindowText $main
       $sel23 = [int][PanelWin]::SendMessageA($list, $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
-      Check ($title7b.Contains("2967") -and $title7b.Contains("サンダーIV")) "7. 行23選択でタイトルに 2967 と サンダーIV (actual='$title7b')"
+      Check ($title7b.Contains("サンダーIV")) "7. 行23選択でタイトルに サンダーIV (actual='$title7b')"
       Check ($sel23 -eq 23) "7. 行23選択後 LB_GETCURSEL が 23 (actual=$sel23)"
     }
 
@@ -357,72 +338,32 @@ try {
     Check ($okMrB -and $okPrB -and $pr11b.Left -ge $mr11b.Right) "11. メインを右へ100px移動後もパレット左端($($pr11b.Left))がメイン右端($($mr11b.Right))以上"
     Check ($okPrA -and $okPrB -and $pr11b.Left -gt $pr11a.Left) "11. パレットがメインに追従して右へ移動 (left $($pr11a.Left) -> $($pr11b.Left))"
 
-    # 12. re-select black magic row 0 (2944 ファイア) and verify persistence to ffxitool.ini
+    # 12. re-select black magic row 0 (2944 ファイア) and check the title, and that no ini is created
     if ($list -ne [IntPtr]::Zero -and $combo -ne [IntPtr]::Zero) {
       [void][PanelWin]::SendMessageA($list, $LB_SETCURSEL, [IntPtr]0, [IntPtr]::Zero)
       [void][PanelWin]::SendMessageA($panel, $WM_COMMAND, (MakeWParam 2002 $LBN_SELCHANGE), $list)
       Start-Sleep -Milliseconds 500
       $title12 = Get-WindowText $main
-      Check ($title12.Contains("2944") -and $title12.Contains("ファイア")) "12. 行0選択し直しでタイトルに 2944 と ファイア (actual='$title12')"
+      Check ($title12.Contains("ファイア")) "12. 行0選択し直しでタイトルに ファイア (actual='$title12')"
     }
-    $iniText12 = Get-IniText
-    Check ($iniText12 -match '(?m)^PANEL=1\r?$') "12. ini に PANEL=1 が含まれる"
-    Check ($iniText12 -match '(?m)^PANEL_CATEGORY=1\r?$') "12. ini に PANEL_CATEGORY=1 が含まれる"
-    Check ($iniText12 -match '(?m)^PANEL_EFFECT=2944\r?$') "12. ini に PANEL_EFFECT=2944 が含まれる"
+    Check (-not (Test-Path -LiteralPath (Join-Path $WorkDir "ffxitool.ini"))) "12. ffxitool.ini が作成されない"
   }
   Stop-TestApp $p
   $p = $null
 
-  # 13. restart with PANEL=0 / PANEL_CATEGORY=1 / PANEL_EFFECT=2944
-  Set-IniText "[GENERIC]`r`nLEVEL=1`r`nPANEL=0`r`nPANEL_CATEGORY=1`r`nPANEL_EFFECT=2944`r`n"
-  $l13 = Start-TestApp
-  $p = $l13.Proc
-  $main13 = $l13.Main
-  Check ($main13 -ne [IntPtr]::Zero) "13. 再起動後メインウィンドウが見つかる"
-  $panel13 = Wait-Window "PalladiumPanel" ([Math]::Max(0, $TimeoutMs - [int]$l13.Sw.ElapsedMilliseconds))
-  Check ($panel13 -ne [IntPtr]::Zero) "13. 再起動後パレットウィンドウが存在する"
-  if ($panel13 -ne [IntPtr]::Zero) {
-    Check (Wait-PanelReady $panel13 $main13 $TimeoutMs) "13. パレットの初期化が完了する"
-    $vis13 = [PanelWin]::IsWindowVisible($panel13)
-    Check (-not $vis13) "13. 保存された PANEL=0 によりパレットが不可視 (visible=$vis13)"
-    $title13 = Get-WindowText $main13
-    Check ($title13.Contains("2944") -and $title13.Contains("ファイア")) "13. 起動時タイトルに保存エフェクト 2944 と ファイア (actual='$title13')"
-    [void][PanelWin]::SendMessageA($main13, $WM_COMMAND, [IntPtr]$IDM_TOGGLE_PANEL, [IntPtr]::Zero)
-    $vis13b = [PanelWin]::IsWindowVisible($panel13)
-    Check $vis13b "13. WM_COMMAND 1001 でパレットが表示される (visible=$vis13b)"
-    $combo13 = [PanelWin]::GetDlgItem($panel13, 2001)
-    $list13  = [PanelWin]::GetDlgItem($panel13, 2002)
-    $cbSel13 = -1
-    if ($combo13 -ne [IntPtr]::Zero) {
-      $cbSel13 = [int][PanelWin]::SendMessageA($combo13, $CB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
-    }
-    Check ($cbSel13 -eq 1) "13. コンボ選択が 1 (黒魔法) (actual=$cbSel13)"
-    $rowText13 = ""
-    if ($list13 -ne [IntPtr]::Zero) {
-      $sel13 = [int][PanelWin]::SendMessageA($list13, $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
-      if ($sel13 -ge 0) { $rowText13 = Get-ListText $list13 $sel13 }
-    }
-    Check ($rowText13 -eq "2944 ファイア") "13. リスト選択行が '2944 ファイア' (actual='$rowText13')"
-  }
-  Stop-TestApp $p
-  $p = $null
-
-  # 14. restart with invalid values: PANEL=abc / PANEL_CATEGORY=99 / PANEL_EFFECT=999999
-  Set-IniText "[GENERIC]`r`nLEVEL=1`r`nPANEL=abc`r`nPANEL_CATEGORY=99`r`nPANEL_EFFECT=999999`r`n"
+  # 14. restart without ini: default panel state (visible, row 0 selected)
   $l14 = Start-TestApp
   $p = $l14.Proc
   $main14 = $l14.Main
-  Check ($main14 -ne [IntPtr]::Zero) "14. 不正な ini でもメインウィンドウが見つかる"
+  Check ($main14 -ne [IntPtr]::Zero) "14. 再起動後メインウィンドウが見つかる"
   $panel14 = Wait-Window "PalladiumPanel" ([Math]::Max(0, $TimeoutMs - [int]$l14.Sw.ElapsedMilliseconds))
-  Check ($panel14 -ne [IntPtr]::Zero) "14. 不正な ini でもパレットウィンドウが存在する (クラッシュしない)"
+  Check ($panel14 -ne [IntPtr]::Zero) "14. 再起動後パレットウィンドウが存在する"
   if ($panel14 -ne [IntPtr]::Zero) {
     Check (Wait-PanelReady $panel14 $main14 $TimeoutMs) "14. パレットの初期化が完了する"
     $p.Refresh()
     Check (-not $p.HasExited) "14. プロセスが生存している"
     $vis14 = [PanelWin]::IsWindowVisible($panel14)
-    Check $vis14 "14. PANEL=abc は既定値(表示)にフォールバック (visible=$vis14)"
-    $title14 = Get-WindowText $main14
-    Check ($title14.Contains("2848") -and $title14.Contains("シェル")) "14. 不正な PANEL_EFFECT は無視され既定の 2848 シェル (actual='$title14')"
+    Check $vis14 "14. パレットは既定で表示されている (visible=$vis14)"
     $combo14 = [PanelWin]::GetDlgItem($panel14, 2001)
     $list14  = [PanelWin]::GetDlgItem($panel14, 2002)
     $cbSel14 = -1; $catName14 = ""
@@ -430,7 +371,7 @@ try {
       $cbSel14 = [int][PanelWin]::SendMessageA($combo14, $CB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
       if ($cbSel14 -ge 0) { $catName14 = Get-ComboText $combo14 $cbSel14 }
     }
-    Check ($cbSel14 -eq 0 -and $catName14 -eq "白魔法") "14. PANEL_CATEGORY=99 は無視されカテゴリ 0(白魔法) (sel=$cbSel14, name='$catName14')"
+    Check ($cbSel14 -eq 0 -and $catName14 -eq "白魔法") "14. 既定カテゴリは 0(白魔法) (sel=$cbSel14, name='$catName14')"
 
     # 15. k key on main (panel unfocused) changes title and panel selection follows
     [void][PanelWin]::SetForegroundWindow($main14)
@@ -446,86 +387,18 @@ try {
     Start-Sleep -Milliseconds 500
     $newTitle15 = Get-WindowText $main14
     Check ($newTitle15 -ne $oldTitle15) "15. k キーでタイトルが変化 (before='$oldTitle15', after='$newTitle15')"
-    $m15 = [regex]::Match($newTitle15, '\[(\d+)\]')
-    $newNo15 = -1
-    if ($m15.Success) { $newNo15 = [int]$m15.Groups[1].Value }
-    Check ($newNo15 -gt 0 -and $newNo15 -ne 2848) "15. 新しいタイトルからエフェクト番号を取得できる (no=$newNo15)"
+    $m15 = [regex]::Match($newTitle15, '^FFXITool5 (.+?) ROM\\')
+    $newName15 = ""
+    if ($m15.Success) { $newName15 = $m15.Groups[1].Value }
+    Check ($newName15.Length -gt 0 -and $newName15 -ne "ケアル") "15. 新しいタイトルからエフェクト名を取得できる (name='$newName15')"
     $newCombo15 = -1; $newList15 = -1; $newRowText15 = ""
     if ($combo14 -ne [IntPtr]::Zero) { $newCombo15 = [int][PanelWin]::SendMessageA($combo14, $CB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero) }
     if ($list14 -ne [IntPtr]::Zero) {
       $newList15 = [int][PanelWin]::SendMessageA($list14, $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
       if ($newList15 -ge 0) { $newRowText15 = Get-ListText $list14 $newList15 }
     }
-    Check ($newNo15 -gt 0 -and $newRowText15.StartsWith("$newNo15 ")) "15. 選択行が新しい番号に追従 (row='$newRowText15', expected prefix='$newNo15 ')"
+    Check ($newName15.Length -gt 0 -and $newRowText15 -eq $newName15) "15. 選択行が新しい名前($newName15)に追従 (row='$newRowText15')"
     Check ($newCombo15 -ne $oldCombo15 -or $newList15 -ne $oldList15) "15. コンボ/リストの選択が変化 (combo $oldCombo15->$newCombo15, list $oldList15->$newList15)"
-  }
-  Stop-TestApp $p
-  $p = $null
-
-  # 16. restart with PANEL=1 / PANEL_CATEGORY=1 / PANEL_EFFECT=2944
-  Set-IniText "[GENERIC]`r`nLEVEL=1`r`nPANEL=1`r`nPANEL_CATEGORY=1`r`nPANEL_EFFECT=2944`r`n"
-  $l16 = Start-TestApp
-  $p = $l16.Proc
-  $main16 = $l16.Main
-  Check ($main16 -ne [IntPtr]::Zero) "16. 再起動後メインウィンドウが見つかる"
-  $panel16 = Wait-Window "PalladiumPanel" ([Math]::Max(0, $TimeoutMs - [int]$l16.Sw.ElapsedMilliseconds))
-  Check ($panel16 -ne [IntPtr]::Zero) "16. 再起動後パレットウィンドウが存在する"
-  if ($panel16 -ne [IntPtr]::Zero) {
-    Check (Wait-PanelReady $panel16 $main16 $TimeoutMs) "16. パレットの初期化が完了する"
-    $vis16 = [PanelWin]::IsWindowVisible($panel16)
-    Check $vis16 "16. PANEL=1 でパレットが表示されている (visible=$vis16)"
-    $title16 = Get-WindowText $main16
-    Check ($title16.Contains("2944") -and $title16.Contains("ファイア")) "16. メインタイトルに 2944 と ファイア (actual='$title16')"
-    $combo16 = [PanelWin]::GetDlgItem($panel16, 2001)
-    $list16  = [PanelWin]::GetDlgItem($panel16, 2002)
-    $cbSel16 = -1
-    if ($combo16 -ne [IntPtr]::Zero) {
-      $cbSel16 = [int][PanelWin]::SendMessageA($combo16, $CB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
-    }
-    Check ($cbSel16 -eq 1) "16. コンボ選択が 1 (黒魔法) に復元 (actual=$cbSel16)"
-    $rowText16 = ""
-    if ($list16 -ne [IntPtr]::Zero) {
-      $sel16 = [int][PanelWin]::SendMessageA($list16, $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
-      if ($sel16 -ge 0) { $rowText16 = Get-ListText $list16 $sel16 }
-    }
-    Check ($rowText16 -eq "2944 ファイア") "16. リスト選択行が '2944 ファイア' に復元 (actual='$rowText16')"
-  }
-  Stop-TestApp $p
-  $p = $null
-
-  # 17. saved PANEL_CATEGORY must not be overridden by PANEL_EFFECT in another category
-  #     (2944 ファイア is in 黒魔法=1, but saved category is 白魔法=0)
-  Set-IniText "[GENERIC]`r`nLEVEL=1`r`nPANEL=1`r`nPANEL_CATEGORY=0`r`nPANEL_EFFECT=2944`r`n"
-  $l17 = Start-TestApp
-  $p = $l17.Proc
-  $main17 = $l17.Main
-  Check ($main17 -ne [IntPtr]::Zero) "17. 再起動後メインウィンドウが見つかる"
-  $panel17 = Wait-Window "PalladiumPanel" ([Math]::Max(0, $TimeoutMs - [int]$l17.Sw.ElapsedMilliseconds))
-  Check ($panel17 -ne [IntPtr]::Zero) "17. 再起動後パレットウィンドウが存在する"
-  if ($panel17 -ne [IntPtr]::Zero) {
-    Check (Wait-PanelReady $panel17 $main17 $TimeoutMs) "17. パレットの初期化が完了する"
-    $vis17 = [PanelWin]::IsWindowVisible($panel17)
-    Check $vis17 "17. PANEL=1 でパレットが表示されている (visible=$vis17)"
-    $title17 = Get-WindowText $main17
-    Check ($title17.Contains("2944") -and $title17.Contains("ファイア")) "17. メインタイトルに保存エフェクト 2944 と ファイア (actual='$title17')"
-    $combo17 = [PanelWin]::GetDlgItem($panel17, 2001)
-    $list17  = [PanelWin]::GetDlgItem($panel17, 2002)
-    $cbSel17 = -1; $catName17 = ""
-    if ($combo17 -ne [IntPtr]::Zero) {
-      $cbSel17 = [int][PanelWin]::SendMessageA($combo17, $CB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
-      if ($cbSel17 -ge 0) { $catName17 = Get-ComboText $combo17 $cbSel17 }
-    }
-    Check ($cbSel17 -eq 0 -and $catName17 -eq "白魔法") "17. 保存カテゴリ 0(白魔法) が 2944 で上書きされない (sel=$cbSel17, name='$catName17')"
-    $lbCount17 = -1
-    if ($list17 -ne [IntPtr]::Zero) {
-      $lbCount17 = [int][PanelWin]::SendMessageA($list17, $LB_GETCOUNT, [IntPtr]::Zero, [IntPtr]::Zero)
-    }
-    Check ($lbCount17 -eq 155) "17. 保存カテゴリ 白魔法のリスト件数が 155 (actual=$lbCount17)"
-    $curSel17 = -2
-    if ($list17 -ne [IntPtr]::Zero) {
-      $curSel17 = [int][PanelWin]::SendMessageA($list17, $LB_GETCURSEL, [IntPtr]::Zero, [IntPtr]::Zero)
-    }
-    Check ($curSel17 -eq -1) "17. 白魔法に存在しない 2944 のためリスト未選択 (LB_GETCURSEL=-1, actual=$curSel17)"
   }
   Stop-TestApp $p
   $p = $null
@@ -535,12 +408,6 @@ finally {
     try {
       if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(3000) }
     } catch { }
-  }
-  if ($iniBackup -ne $null) {
-    try { [IO.File]::WriteAllBytes($iniPath, $iniBackup) } catch { }
-  } elseif (Test-Path -LiteralPath $iniPath) {
-    # ini did not exist before the test: remove the one the app may have created
-    try { Remove-Item -LiteralPath $iniPath -Force } catch { }
   }
 }
 

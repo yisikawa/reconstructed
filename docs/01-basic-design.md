@@ -81,7 +81,6 @@
 | 文字コード | ソース UTF-8、実行時文字列 CP932（`/source-charset:utf-8 /execution-charset:.932`） |
 | 実行時データ | FFXI データフォルダ（レジストリ `HKLM\SOFTWARE\PlayOnline\InstallFolder\0001` またはカレントディレクトリ）。32bit プロセスからは WOW6432Node にリダイレクトされ得る |
 | 実行時データ | `effect.txt`（`*EFFECT INFO` セクション、CP932、名前最大 63 文字） |
-| 設定ファイル | `.\ffxitool.ini`（`[GENERIC] LEVEL` を読み書きするが、値はデバイス選択に未使用） |
 | 参照ソース | `old_src/`（2015 年版、ffxitool5 のソースそのものではない） |
 | 元バイナリ | Direct3D 8 + D3DX8 静的リンク、DirectSound 8、MSVC 32bit |
 | 既知の環境差 | 2026 年時点の FFXI データに対し、オリジナル `ffxitool5.exe` もエフェクト 2848 で C0000005 を起こす |
@@ -118,8 +117,8 @@
 └─────────────────────────────────────────────────────────────┘
          │                     │                    │
          ▼                     ▼                    ▼
-   FFXI data files       effect.txt           ffxitool.ini
-   VTABLE/FTABLE/ROMn    (effect names)       (GENERIC/LEVEL)
+   FFXI data files       effect.txt
+   VTABLE/FTABLE/ROMn    (effect names)
 ```
 
 - **音声ワーカースレッド**: ロード済み（`Init` 成功）の `WaveBuffer` ごとに 1 本。
@@ -174,7 +173,6 @@
 | バーチャルテーブル | ROM1: `VTABLE.DAT` / `FTABLE.DAT`、ROM2〜5: `ROMn\VTABLE2..5.DAT` / `ROMn\FTABLE2..5.DAT` | ファイル番号 → 存在フラグ、実ファイル番号 |
 | DAT ファイル | ROM1: `ROM\<directory>\<file>.DAT`、ROM2〜5: `ROMn\<directory>\<file>.DAT`。`directory = FTABLE値 / 0x80`、`file = FTABLE値 % 0x80` | FFXI データ本体（チャンク列） |
 | エフェクト名定義 | `.\effect.txt` | `*EFFECT INFO` 以下の `番号,名前`（`/` コメント行あり、最大 4096 件、元は名前 63 文字切り詰め） |
-| 設定 | `.\ffxitool.ini` | `[GENERIC] LEVEL` を読み書きするが、デバイス作成には未使用 |
 | サウンドファイル | `sound{,1..5}\win\se\seNNN\seNNNNNN.spw`（探索順 sound5→sound0） | SE 再生 |
 | コマンドライン | 未使用 | - |
 
@@ -222,9 +220,8 @@
 
 ### 6.3 ファイル・レジストリ IF
 
-- 入力: FFXI データ（`VTABLE/FTABLE`、`ROMn\...DAT`）、`effect.txt`、`ffxitool.ini`。
-- 副作用: `ffxitool.ini` の `[GENERIC] LEVEL` を毎回 `GetPrivateProfileIntA` で読み、
-  同じ値を `WritePrivateProfileStringA` で書き戻す（デバイス選択には使わない）。
+- 入力: FFXI データ（`VTABLE/FTABLE`、`ROMn\...DAT`）、`effect.txt`。
+- 副作用: なし（設定ファイルやパネル状態は保存しない）。
 - デバッグ出力: `OutputDebugStringA`（`DebugPrintf`）。通常実行時のファイルログはなし
   （※現在のソースには一時的な `DBG()` による `dbg_render.txt` 出力が残っているが、
   承認後除去する）。

@@ -86,12 +86,6 @@ BOOL InitD3D(HWND hwnd)
     pp.BackBufferCount = 1;
     pp.hDeviceWindow = hwnd;
 
-    // Original reads/writes GENERIC/LEVEL in .\ffxitool.ini (value not used for device type)
-    UINT flgSoft = GetPrivateProfileIntA("GENERIC", "LEVEL", 1, ".\\ffxitool.ini");
-    char buff[256];
-    wsprintfA(buff, "%d", flgSoft);
-    WritePrivateProfileStringA("GENERIC", "LEVEL", buff, ".\\ffxitool.ini");
-
     hr = g_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &g_pD3DDevice);
     if (FAILED(hr)) {
         hr = g_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &g_pD3DDevice);

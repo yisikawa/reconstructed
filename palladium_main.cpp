@@ -326,20 +326,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         fclose(fp);
     }
 
-    // ---- restore panel state from .\ffxitool.ini ----
-    int iniVisible = ReadPanelIniInt("PANEL", 1);
-    int iniCat = ReadPanelIniInt("PANEL_CATEGORY", -1);
-    int iniIndex = ReadPanelIniInt("PANEL_INDEX", -1);
-    if (iniIndex >= 0 && iniIndex < g_effectNameCount && g_effectNames[iniIndex].category >= 0)
-        g_effectIndex = iniIndex;
-    g_panelInitialCategory = (iniCat >= 0 && iniCat < g_categoryCount) ? iniCat : -1;
-
-    // Load the effect before creating the panel: SyncPanelToCurrentEffect is a
-    // no-op while the panel does not exist, so the saved PANEL_CATEGORY restored
-    // by CreateEffectPanel is not overridden when the effect lives in another
-    // category.
+    // Load the effect before creating the panel so the panel starts on the
+    // effect's category and selects its row.
     LoadEffect();
-    CreateEffectPanel(hInstance, iniVisible != 0);
+    CreateEffectPanel(hInstance);
 
     DWORD dwTime = timeGetTime();
     while (true) {
