@@ -19,7 +19,7 @@ x64/
 *.FileListAbsolute.txt
 
 # Build output (root)
-/ffxitool5_rebuilt.exe
+/palladium.exe
 
 # Screenshots
 /screenshots/*.png

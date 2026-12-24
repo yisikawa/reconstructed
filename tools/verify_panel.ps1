@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\ffxitool5_rebuilt.exe"),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\palladium.exe"),
   [string]$WorkDir = (Get-Item (Join-Path $PSScriptRoot "..")).FullName,
   [int]$TimeoutMs = 8000
 )

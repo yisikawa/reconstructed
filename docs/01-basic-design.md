@@ -94,7 +94,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    ffxitool5_rebuilt.exe                    │
+│                    palladium.exe                    │
 │                                                             │
 │  ┌──────────────┐   ┌──────────────┐   ┌────────────────┐  │
 │  │  WinMain /   │──▶│ FFXI File    │──▶│ EffectData     │  │
@@ -395,8 +395,8 @@ D3D9 では D3D8 の列挙値・定数をそのまま使えないものがある
 ## 10. 受け入れ基準（レビュー反映案）
 
 1. MSBuild（`Palladium.sln`, Release|Win32）および `build.bat` がエラーなく完了する。
-   - MSBuild 出力: `reconstructed\Release\ffxitool5_rebuilt.exe`
-   - `build.bat` 出力: `reconstructed\ffxitool5_rebuilt.exe`
+   - MSBuild 出力: `reconstructed\Release\palladium.exe`
+   - `build.bat` 出力: `reconstructed\palladium.exe`
 2. VS2022 から起動でき、エフェクト 2848 でウィンドウタイトルが
    `FFXITool5 シェル [2848] ROM\10\56.DAT Ver.8.02.05.0` と表示される。
 3. エフェクト 2848（シェル）で、オリジナルと同じエフェクト本体が描画される

@@ -19,7 +19,7 @@
 - Win32 API は ANSI 版(`...A`)を使う。文字列は CP932 バイト列で扱う。
 - 変更は原則 `Palladium.cpp`、検証用 `tools/verify_panel.ps1`、`README.md` のみ。
 - 検証スクリプトは実行前に `ffxitool.ini` をバックアップし、終了時に必ず復元する。
-- ビルド確認: PowerShell で `Set-Location d:\projects\reconstructed; cmd /c .\build.bat` → 末尾に `Build OK: ffxitool5_rebuilt.exe`。
+- ビルド確認: PowerShell で `Set-Location d:\projects\reconstructed; cmd /c .\build.bat` → 末尾に `Build OK: palladium.exe`。
 
 ## Review Focus
 
@@ -80,7 +80,7 @@ static bool Utf8ToAnsi(const char* src, char* dst, int cbDst)
 - [ ] **Step 3: ビルドで構文・型を確認する**
 
 Run: `Set-Location d:\projects\reconstructed; cmd /c .\build.bat`
-Expected: 末尾に `Build OK: ffxitool5_rebuilt.exe`(警告は既存分のみ)。
+Expected: 末尾に `Build OK: palladium.exe`(警告は既存分のみ)。
 
 *(パーサの動作確認は Task 2 の `verify_panel.ps1` でカテゴリ数 8・各カテゴリ件数・名前一覧を確認する。)*
 
@@ -109,7 +109,7 @@ Expected: 末尾に `Build OK: ffxitool5_rebuilt.exe`(警告は既存分のみ)�
 - [ ] **Step 1: 検証スクリプトの骨格と Task 2 用テストを書く(失敗するテスト)**
 
 `tools/verify_panel.ps1` を作成する。仕様:
-- `param([string]$Exe = (Join-Path $PSScriptRoot "..\ffxitool5_rebuilt.exe"), [string]$WorkDir = (Get-Item (Join-Path $PSScriptRoot "..")).FullName, [int]$TimeoutMs = 8000)`
+- `param([string]$Exe = (Join-Path $PSScriptRoot "..\palladium.exe"), [string]$WorkDir = (Get-Item (Join-Path $PSScriptRoot "..")).FullName, [int]$TimeoutMs = 8000)`
 - `Add-Type` で `user32.dll` の P/Invoke を定義: `FindWindowA`, `GetDlgItem`, `SendMessageA`, `SendMessageString`(LB_GETTEXT 用に `StringBuilder` 版), `GetWindowTextA`, `IsWindow`, `IsWindowVisible`, `GetWindowRect`, `PostMessageA`, `GetMenu`, `GetMenuState`, `GetClientRect`。
 - 使用メッセージ定数: `WM_COMMAND=0x111`, `WM_CLOSE=0x10`, `WM_KEYDOWN=0x100`, `CB_GETCOUNT=0x146`, `CB_GETCURSEL=0x147`, `CB_SETCURSEL=0x14E`, `CB_GETLBTEXT=0x148`, `CB_GETLBTEXTLEN=0x149`, `LB_GETCOUNT=0x18B`, `LB_GETCURSEL=0x188`, `LB_SETCURSEL=0x186`, `LB_GETTEXT=0x189`, `LB_GETTEXTLEN=0x18A`, `CBN_SELCHANGE=1`, `LBN_SELCHANGE=1`。`MakeWParam(id, code) => [IntPtr](($code -shl 16) -bor $id)`。
 - 実行前に `ffxitool.ini` をバックアップ(内容を文字列で保持)し、`try/finally` で必ず書き戻す。`finally` でプロセスを `Kill()`。
@@ -157,7 +157,7 @@ Expected: パレットが見つからず FAIL で終了(終了コード 1)。`ff
 
 - [ ] **Step 5: ビルドしてスクリプトを実行する**
 
-Run: `Set-Location d:\projects\reconstructed; cmd /c .\build.bat` → `Build OK: ffxitool5_rebuilt.exe`
+Run: `Set-Location d:\projects\reconstructed; cmd /c .\build.bat` → `Build OK: palladium.exe`
 Run: `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\verify_panel.ps1`
 Expected: `ALL PASS`、終了コード 0。
 
@@ -215,7 +215,7 @@ SetMenu(g_hwndMain, g_hMenuMain);
 
 - [ ] **Step 4: ビルドとスクリプトで確認する**
 
-Run: `cmd /c .\build.bat` → `Build OK: ffxitool5_rebuilt.exe`
+Run: `cmd /c .\build.bat` → `Build OK: palladium.exe`
 Run: `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\verify_panel.ps1`
 Expected: `ALL PASS`。
 
@@ -279,7 +279,7 @@ static void SavePanelState(void)
 
 - [ ] **Step 4: ビルドとスクリプトで確認する**
 
-Run: `cmd /c .\build.bat` → `Build OK: ffxitool5_rebuilt.exe`
+Run: `cmd /c .\build.bat` → `Build OK: palladium.exe`
 Run: `powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\verify_panel.ps1`
 Expected: `ALL PASS`。実行後 `git diff -- ffxitool.ini` が無い(バックアップ復元済み)。
 
@@ -316,11 +316,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\verify_panel.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\verify_window.ps1 -WaitMs 2000 -Close
 ```
 Expected:
-- `Build OK: ffxitool5_rebuilt.exe`
+- `Build OK: palladium.exe`
 - `verify_panel.ps1`: `ALL PASS`(終了コード 0)
 - `verify_window.ps1`: `TITLE_INITIAL=FFXITool5 シェル [2848] ROM\10\56.DAT Ver.8.02.05.0`(ini が復元された既定状態)、`ALIVE=True`、`EXIT=0`
 
 - [ ] **Step 3: 変更内容の確認**
 
 Run: `git status --short` および `git diff --stat`
-Expected: `Palladium.cpp`, `tools/verify_panel.ps1`, `README.md`, `docs/superpowers/specs/2026-12-22-effect-panel-design.md`, `docs/superpowers/plans/2026-12-22-effect-panel.md` のみが変更/追加。`ffxitool5_rebuilt.exe` は無視対象。コミットは行わない。
+Expected: `Palladium.cpp`, `tools/verify_panel.ps1`, `README.md`, `docs/superpowers/specs/2026-12-22-effect-panel-design.md`, `docs/superpowers/plans/2026-12-22-effect-panel.md` のみが変更/追加。`palladium.exe` は無視対象。コミットは行わない。

@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\ffxitool5_rebuilt.exe"),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\palladium.exe"),
   [string]$EffectList = (Join-Path $PSScriptRoot "..\effect_renew.txt"),
   [int]$TimeoutMs = 8000,
   [int]$KeyWaitMs = 500
@@ -82,7 +82,7 @@ function Stop-TestApp($proc) {
 function New-CaseWorkDir {
   $root = Join-Path $env:TEMP ("verify_effect_renew_" + [Guid]::NewGuid().ToString("N"))
   [void](New-Item -ItemType Directory -Path $root -Force)
-  Copy-Item -LiteralPath $Exe -Destination (Join-Path $root "ffxitool5_rebuilt.exe")
+  Copy-Item -LiteralPath $Exe -Destination (Join-Path $root "palladium.exe")
   Copy-Item -LiteralPath $EffectList -Destination (Join-Path $root "effect_renew.txt")
   return $root
 }
@@ -104,7 +104,7 @@ function Start-CaseApp([string]$workDir, [string]$iniContent, [int]$timeoutMs) {
   $iniPath = Join-Path $workDir "ffxitool.ini"
   [IO.File]::WriteAllText($iniPath, $iniContent, [System.Text.Encoding]::ASCII)
   $sw = [System.Diagnostics.Stopwatch]::StartNew()
-  $proc = Start-Process -FilePath (Join-Path $workDir "ffxitool5_rebuilt.exe") -WorkingDirectory $workDir -PassThru
+  $proc = Start-Process -FilePath (Join-Path $workDir "palladium.exe") -WorkingDirectory $workDir -PassThru
   $main = [IntPtr]::Zero
   while ($sw.ElapsedMilliseconds -lt $timeoutMs) {
     $proc.Refresh()

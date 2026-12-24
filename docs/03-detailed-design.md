@@ -1186,8 +1186,8 @@ WM_DESTROY → PostQuitMessage → GetMessage==0 → ループ終了
 
 - コマンド（MSBuild）:
   `MSBuild reconstructed\Palladium.sln /p:Configuration=Release /p:Platform=Win32`
-- 合格: exit code 0、`reconstructed\Release\ffxitool5_rebuilt.exe` 生成。
-- `reconstructed\build.bat` でも `reconstructed\ffxitool5_rebuilt.exe` が生成されること。
+- 合格: exit code 0、`reconstructed\Release\palladium.exe` 生成。
+- `reconstructed\build.bat` でも `reconstructed\palladium.exe` が生成されること。
 - 補助確認: 実行ファイルのインポートに `d3d9.dll` / `d3dx9_43.dll` / `dsound.dll` があり
   `d3d8.dll` を含まないこと。
 

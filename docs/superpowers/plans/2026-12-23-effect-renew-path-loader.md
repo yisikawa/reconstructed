@@ -19,7 +19,7 @@
 - パネルのリストは名前のみ表示。
 - INI の選択行は `PANEL_INDEX`（0 始まりの global index）に保存し、旧 `PANEL_EFFECT` は読まない。
 - `g_effectIndex` の初期値は 0（ケアル）。不正な `PANEL_INDEX` は無視して 0 のまま。
-- ビルドは `build.bat` で行い、`Build OK: ffxitool5_rebuilt.exe` を確認する。
+- ビルドは `build.bat` で行い、`Build OK: palladium.exe` を確認する。
 - 検証はリポジトリ外の一時ディレクトリで行い、リポジトリの `ffxitool.ini` を変更しない。
 
 ## Review Focus
@@ -38,13 +38,13 @@
 - Create: `tools/verify_effect_renew.ps1`
 
 **Interfaces:**
-- Consumes: `ffxitool5_rebuilt.exe`（リポジトリルート）、`effect_renew.txt`
+- Consumes: `palladium.exe`（リポジトリルート）、`effect_renew.txt`
 - Produces: PowerShell 検証スクリプト（終了コード 0 = ALL PASS、1 = FAIL）
 
 - [ ] **Step 1: `tools/verify_effect_renew.ps1` を作成する**
 
   - `tools/verify_window.ps1` と同様の Win32 P/Invoke でウィンドウタイトルと子コントロールを取得する。
-  - 作業ディレクトリは `$env:TEMP` 配下に新規作成し、`ffxitool5_rebuilt.exe` と `effect_renew.txt` のみコピーする（`effect.txt` はコピーしない）。
+  - 作業ディレクトリは `$env:TEMP` 配下に新規作成し、`palladium.exe` と `effect_renew.txt` のみコピーする（`effect.txt` はコピーしない）。
   - ケース 1: `ffxitool.ini` を `[GENERIC]\r\nLEVEL=1\r\n` にして起動。
     - タイトルが `FFXITool5 ケアル ROM\10\9.DAT Ver.8.02.05.0` であること。
     - プロセスが生存していること。
@@ -158,7 +158,7 @@ Select-String -Path *.cpp,*.h -Pattern 'VTABLE|FTABLE|GetFIDFromID|GetFileNameFr
 Expected: 一致なし（コメント・コードとも）。
 
 Run: `cmd.exe /c .\build.bat`
-Expected: 末尾に `Build OK: ffxitool5_rebuilt.exe`
+Expected: 末尾に `Build OK: palladium.exe`
 
 - [ ] **Step 7: 統合検証を実行する**
 

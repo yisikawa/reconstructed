@@ -49,8 +49,8 @@ Create `reconstructed/tools/verify_window.ps1`:
 
 ```powershell
 param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\ffxitool5_rebuilt.exe"),
-  [string]$WorkDir = (Split-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\ffxitool5_rebuilt.exe")))),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\palladium.exe"),
+  [string]$WorkDir = (Split-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\palladium.exe")))),
   [int]$WaitMs = 5000,
   [string]$Out = (Join-Path $PSScriptRoot "..\shot.png"),
   [switch]$SendM,
@@ -140,7 +140,7 @@ if ($s -notmatch 'kind == 0x0b[\s\S]{0,250}?FindChunk\([^\n]*0x1f\)[\s\S]{0,120}
 if ($s -notmatch 'kind == 0x1d[\s\S]{0,250}?FindChunk\([^\n]*0x25\)[\s\S]{0,120}?new EffectElementC') { exit 1 }
 cmd /c "D:\tool\ffxitool13032900\reconstructed\build.bat"
 ```
-Expected: build succeeds and `reconstructed\ffxitool5_rebuilt.exe` is produced.
+Expected: build succeeds and `reconstructed\palladium.exe` is produced.
 
 - [ ] **Step 6: Run the parity check on effect 2848**
 
@@ -389,13 +389,13 @@ cmd /c "D:\tool\ffxitool13032900\reconstructed\build.bat"
 $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
 & $msbuild D:\tool\ffxitool13032900\reconstructed\Palladium.sln /p:Configuration=Release /p:Platform=Win32 /m
 ```
-Expected: both exit 0; `reconstructed\ffxitool5_rebuilt.exe` and `reconstructed\Release\ffxitool5_rebuilt.exe` exist.
+Expected: both exit 0; `reconstructed\palladium.exe` and `reconstructed\Release\palladium.exe` exist.
 
 - [ ] **Step 2: Check imports (D3D9, D3DX9, DSound, no D3D8)**
 
 Run:
 ```powershell
-$b = [IO.File]::ReadAllBytes('D:\tool\ffxitool13032900\reconstructed\ffxitool5_rebuilt.exe')
+$b = [IO.File]::ReadAllBytes('D:\tool\ffxitool13032900\reconstructed\palladium.exe')
 $s = [Text.Encoding]::ASCII.GetString($b).ToLower()
 foreach ($n in 'd3d9.dll','d3dx9_43.dll','dsound.dll') {
   if ($s -notmatch [regex]::Escape($n)) { throw "missing $n" }

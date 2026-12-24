@@ -30,7 +30,7 @@
 | `main3.ico` | アイコン |
 | `Palladium.sln` / `Palladium.vcxproj` | Visual Studio 2022 用ソリューション / プロジェクト (Win32, Release/Debug) |
 | `build.bat` | MSVC 2022 + DirectX SDK (June 2010) でのビルドスクリプト |
-| `ffxitool5_rebuilt.exe` | ビルド結果 (検証用) |
+| `palladium.exe` | ビルド結果 (検証用) |
 | `effect_renew.txt` | エフェクト定義 (`*EFFECT INFO`、UTF-8)。各行は `path,name`（`ROM\10\9.DAT,ケアル` のような相対 DAT パス + 名前、番号なし）。`*EFFECT INFO` 内の `//` 行のうちカンマを含まない行はエフェクトパネルのカテゴリ名になる（`//2910,br_s` のようなカンマ付きのコメントアウト行は無視）。アプリはこのファイルのパスを直接開き、VTABLE/FTABLE は使用しない |
 | `effect.txt` | 旧形式のエフェクト名定義 (`id,name`)。`tools/convert_effect_list.ps1` で `effect_renew.txt` に変換する。アプリからは読み込まない |
 | `tools/convert_effect_list.ps1` | `effect.txt` と VTABLE/FTABLE から `effect_renew.txt` (`path,name`) を生成する変換スクリプト（変換時のみ VTABLE/FTABLE を参照） |
@@ -63,12 +63,12 @@ set INCLUDE=%DXSDK_DIR%Include;%INCLUDE%
 set LIB=%DXSDK_DIR%Lib\x86;%LIB%
 rc /nologo /fo Palladium.res Palladium.rc
 cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
-   palladium_main.cpp palladium_util.cpp ffxi_file.cpp d3d_gfx.cpp sound.cpp effect_elements.cpp effect_data.cpp effect_runtime.cpp panel.cpp Palladium.res /link /SUBSYSTEM:WINDOWS /OUT:ffxitool5_rebuilt.exe
+   palladium_main.cpp palladium_util.cpp ffxi_file.cpp d3d_gfx.cpp sound.cpp effect_elements.cpp effect_data.cpp effect_runtime.cpp panel.cpp Palladium.res /link /SUBSYSTEM:WINDOWS /OUT:palladium.exe
 ```
 
 - `/source-charset:utf-8 /execution-charset:.932` は、UTF-8 で書かれた日本語 UI 文字列を
   実行時に Shift-JIS (CP932) にするために必要です。
-- ビルド結果 `ffxitool5_rebuilt.exe` のインポート DLL は
+- ビルド結果 `palladium.exe` のインポート DLL は
   `d3d9.dll`, `d3dx9_43.dll`, `dsound.dll`, `winmm.dll`, `user32.dll`, `gdi32.dll`,
   `advapi32.dll`, `kernel32.dll` です (DX8 の `d3d8.dll` は使用しません)。
 
@@ -80,7 +80,7 @@ cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
 アプリは選択行の `path` を FFXI フォルダからの相対パスとして直接開き、VTABLE/FTABLE は使用しません。
 `effect_renew.txt` が無い・空の場合もクラッシュせずエフェクト未読み込みとして起動します。
 本フォルダには `effect_renew.txt` と `ffxitool.ini` を同梱しているため、`reconstructed` フォルダ単体
-（`ffxitool5_rebuilt.exe` をこのフォルダから実行）で動作します。検証スクリプト
+（`palladium.exe` をこのフォルダから実行）で動作します。検証スクリプト
 `tools\verify_window.ps1` も既定でこのフォルダをカレントディレクトリとして起動します。
 
 操作方法:

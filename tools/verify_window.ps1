@@ -1,6 +1,6 @@
 param(
-  [string]$Exe = (Join-Path $PSScriptRoot "..\ffxitool5_rebuilt.exe"),
-  [string]$WorkDir = (Split-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\ffxitool5_rebuilt.exe")))),
+  [string]$Exe = (Join-Path $PSScriptRoot "..\palladium.exe"),
+  [string]$WorkDir = (Split-Path ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\palladium.exe")))),
   [int]$WaitMs = 5000,
   [string]$Out = (Join-Path $PSScriptRoot "..\screenshots\shot.png"),
   [switch]$SendM,

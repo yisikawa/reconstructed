@@ -75,7 +75,7 @@ if ($s -notmatch 'kind == 0x0b[\s\S]{0,250}?FindChunk\([^\n]*0x1f\)[\s\S]{0,120}
 if ($s -notmatch 'kind == 0x1d[\s\S]{0,250}?FindChunk\([^\n]*0x25\)[\s\S]{0,120}?new EffectElementC') { exit 1 }
 cmd /c "D:\tool\ffxitool13032900\reconstructed\build.bat"
 ```
-期待結果: ビルド成功、`reconstructed\ffxitool5_rebuilt.exe` 生成。
+期待結果: ビルド成功、`reconstructed\palladium.exe` 生成。
 
 - [ ] **Step 6: エフェクト 2848 でパリティ確認を実行する**
 
@@ -321,12 +321,12 @@ cmd /c "D:\tool\ffxitool13032900\reconstructed\build.bat"
 $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
 & $msbuild D:\tool\ffxitool13032900\reconstructed\Palladium.sln /p:Configuration=Release /p:Platform=Win32 /m
 ```
-期待結果: 両方終了コード 0、`reconstructed\ffxitool5_rebuilt.exe` と `reconstructed\Release\ffxitool5_rebuilt.exe` が存在。
+期待結果: 両方終了コード 0、`reconstructed\palladium.exe` と `reconstructed\Release\palladium.exe` が存在。
 
 - [ ] **Step 2: インポート確認（D3D9、D3DX9、DSound、D3D8 なし）**
 
 ```powershell
-$b = [IO.File]::ReadAllBytes('D:\tool\ffxitool13032900\reconstructed\ffxitool5_rebuilt.exe')
+$b = [IO.File]::ReadAllBytes('D:\tool\ffxitool13032900\reconstructed\palladium.exe')
 $s = [Text.Encoding]::ASCII.GetString($b).ToLower()
 foreach ($n in 'd3d9.dll','d3dx9_43.dll','dsound.dll') {
   if ($s -notmatch [regex]::Escape($n)) { throw "missing $n" }
