@@ -1,25 +1,39 @@
 #include "effect_channel.h"
 #include <math.h>
 
-// Keyframe table is a sequence of (time, value) float pairs terminated by
-// time == 1.0f. The cursor stores the current interval; it advances until
-// the next key time is beyond newRatio, then newRatio is interpolated inside
-// the current interval and scaled by factor.
-float EvalKeyframe(ChanWord* cursor, float oldRatio, float newRatio, float factor)
+// AltanaView FUN_0040f820. The keyframe chunk is a sequence of (time, value)
+// float pairs starting at chunk+0x10. cursor->p holds that base pointer.
+// Pair 0 is a base/dummy pair: the first effective key is pair 1 at +8.
+// The first interval interpolates from the current destination value at
+// oldRatio to pair 1; later intervals interpolate between consecutive keys.
+// Values are multiplied by factor (pi for rotation channels).
+void EvalKeyframe(ChanWord* cursor, float* dest, float oldRatio,
+                  float newRatio, float factor)
 {
-    (void)oldRatio;
-    if (!cursor || !cursor->p) return 0.0f;
+    if (!cursor || !cursor->p || !dest) return;
+    if (oldRatio == newRatio) return;
 
-    if (newRatio < 0.0f) newRatio = 0.0f;
-    if (newRatio > 1.0f) newRatio = 1.0f;
-
-    const float* p = (const float*)cursor->p;
-    while (p[2] <= newRatio && p[2] != 1.0f) p += 2;
-    cursor->p = p;
-
-    float denom = p[2] - p[0];
-    if (denom == 0.0f) return p[3] * factor;
-    return (p[1] + (newRatio - p[0]) * (p[3] - p[1]) / denom) * factor;
+    const float* q = (const float*)cursor->p;
+    float curVal = *dest;
+    float prevTime = oldRatio;
+    float nextTime = q[2];              // pair 1 time (base + 8)
+    float nextVal = factor * q[3];      // pair 1 value (base + 0xc)
+    if (newRatio > nextTime) {
+        do {
+            curVal = nextVal;
+            prevTime = nextTime;
+            nextTime = q[4];            // following pair time
+            nextVal = factor * q[5];    // following pair value
+            q += 2;                     // cursor now points at previous key pair
+        } while (newRatio > nextTime);
+        cursor->p = q;
+    }
+    float denom = nextTime - prevTime;
+    if (denom == 0.0f) {
+        *dest = nextVal;
+    } else {
+        *dest = ((newRatio - prevTime) * (nextVal - curVal)) / denom + curVal;
+    }
 }
 
 static float Clamp01(float v)
@@ -44,7 +58,9 @@ DWORD PackColorRGBA(float r, float g, float b, float a)
 
 static DWORD MulComponent(DWORD a, DWORD b)
 {
-    return (a * b + 127) / 255;
+    // AltanaView FUN_00401f70: saturated (a*b)>>7, 0x80 is identity.
+    DWORD prod = a * b;
+    return (prod < 0x7f80u) ? (prod >> 7) : 0xffu;
 }
 
 DWORD MulColor255(DWORD color, DWORD mul)

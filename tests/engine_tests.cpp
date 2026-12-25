@@ -46,27 +46,51 @@ static bool TestRecHelpers()
 
 static bool TestEvalKeyframe()
 {
+    // AltanaView FUN_0040f820: pair 0 is the base; the first real key is at
+    // +8. The first interval interpolates from *dest at oldRatio to that key.
     static const float k[] = {0.0f, 0.0f, 0.5f, 10.0f, 1.0f, 20.0f};
 
     ChanWord c;
     c.p = k;
-    if (!Approx(EvalKeyframe(&c, 0.0f, 0.25f, 1.0f), 5.0f)) return false;
-    if (!Approx(EvalKeyframe(&c, 0.25f, 0.5f, 1.0f), 10.0f)) return false;
-    if (!Approx(EvalKeyframe(&c, 0.5f, 1.0f, 1.0f), 20.0f)) return false;
+    float v = 0.0f;
+    EvalKeyframe(&c, &v, 0.0f, 0.25f, 1.0f);
+    if (!Approx(v, 5.0f)) return false;
+    v = 5.0f;
+    EvalKeyframe(&c, &v, 0.25f, 0.5f, 1.0f);
+    if (!Approx(v, 10.0f)) return false;
+    v = 10.0f;
+    EvalKeyframe(&c, &v, 0.5f, 1.0f, 1.0f);
+    if (!Approx(v, 20.0f)) return false;
 
+    // Initial value participates in the first interval (not zero-based).
+    ChanWord cInit;
+    cInit.p = k;
+    v = 100.0f;
+    EvalKeyframe(&cInit, &v, 0.0f, 0.25f, 1.0f);
+    if (!Approx(v, 55.0f)) return false; // 100 + 0.5*(10-100)
+
+    // Rotation channel factor pi applies to keyed values.
     ChanWord c2;
     c2.p = k;
+    v = 0.0f;
     const float pi = 3.14159265f;
-    if (!Approx(EvalKeyframe(&c2, 0.0f, 1.0f, pi), 20.0f * pi)) return false;
+    EvalKeyframe(&c2, &v, 0.0f, 1.0f, pi);
+    if (!Approx(v, 20.0f * pi)) return false;
 
+    // NULL cursor/dest and equal ratios are no-ops.
     ChanWord c3;
     c3.p = NULL;
-    if (EvalKeyframe(&c3, 0.0f, 0.5f, 1.0f) != 0.0f) return false;
-    if (EvalKeyframe(NULL, 0.0f, 0.5f, 1.0f) != 0.0f) return false;
-
+    v = 7.0f;
+    EvalKeyframe(&c3, &v, 0.0f, 0.5f, 1.0f);
+    if (!Approx(v, 7.0f)) return false;
+    EvalKeyframe(NULL, &v, 0.0f, 0.5f, 1.0f);
+    if (!Approx(v, 7.0f)) return false;
+    EvalKeyframe(&c3, NULL, 0.0f, 0.5f, 1.0f);
     ChanWord c4;
     c4.p = k;
-    if (!Approx(EvalKeyframe(&c4, 0.0f, 1.5f, 1.0f), 20.0f)) return false;
+    v = 7.0f;
+    EvalKeyframe(&c4, &v, 0.25f, 0.25f, 1.0f);
+    if (!Approx(v, 7.0f)) return false;
     return true;
 }
 
@@ -75,9 +99,11 @@ static bool TestColor()
     if (PackColorRGBA(1.0f, 0.5f, 0.0f, 1.0f) != 0xFFFF8000u) return false;
     if (PackColorRGBA(-1.0f, 2.0f, 1.5f, -0.5f) != 0x0000FFFFu) return false;
     if (PackColorRGBA(0.0f, 0.0f, 0.0f, 2.0f) != 0xFF000000u) return false;
-    if (MulColor255(0xFFFFFFFFu, 0x80808080u) != 0x80808080u) return false;
+    if (MulColor255(0xFFFFFFFFu, 0x80808080u) != 0xFFFFFFFFu) return false;
     if (MulColor255(0xFFFFFFFFu, 0xFFFFFFFFu) != 0xFFFFFFFFu) return false;
-    if (MulColor255(0x80402010u, 0x80808080u) != 0x40201008u) return false;
+    if (MulColor255(0x80402010u, 0x80808080u) != 0x80402010u) return false;
+    if (MulColor255(0x80402010u, 0x40404040u) != 0x40201008u) return false;
+    if (MulColor255(0xFFFFFFFFu, 0x00000000u) != 0x00000000u) return false;
     return true;
 }
 
@@ -444,7 +470,7 @@ static bool TestLoadGroupMalformed()
     payload[1] = 0x00;                // zero-length record
 
     BYTE* l4 = chunk + 0xC0;
-    l4[0] = 0x05; l4[1] = 0x01;       // type 5, len 4 -> dying = true
+    l4[0] = 0x05; l4[1] = 0x01;       // type 5, len 4 -> persistParticles = true
     l4[4] = 0x05; l4[5] = 0x1F;       // type 5, len 124 -> past chunk end
 
     FFXIFile file;
@@ -461,7 +487,7 @@ static bool TestLoadGroupMalformed()
     if (!g.list[1] || RecType(g.list[1]) != 0) pass = false;
     if (g.list[2] != g.payloadCopy) pass = false;
     if (g.list[2] && RecLen(g.list[2]) != 0) pass = false;
-    if (!g.dying) pass = false;
+    if (!g.persistParticles) pass = false;
     if (g.particles == NULL) pass = false;
     if (g.particleCap != MAX_GROUP_PARTICLES) pass = false;
     if (g.element != NULL) pass = false;
@@ -681,14 +707,18 @@ static bool TestSpawn0x67()
     *(float*)(table + 0x24) = 0.0f;  // point 0 y
     *(float*)(table + 0x28) = -2.0f; // point 0 z
 
-    BYTE payload[64];
+    BYTE payload[80];
     ZeroMemory(payload, sizeof(payload));
-    MakeList2Rec(payload, 0x4F, 0, 16);
-    *(BYTE**)(payload + 8) = table;
-    MakeList2Rec(payload + 16, 0x67, 0, 4);
-    // terminator at +20
+    MakeList2Rec(payload, 0x02, 0, 16); // channel 0 = (1,2,3)
+    *(float*)(payload + 4) = 1.0f;
+    *(float*)(payload + 8) = 2.0f;
+    *(float*)(payload + 12) = 3.0f;
+    MakeList2Rec(payload + 16, 0x4F, 0, 16);
+    *(BYTE**)(payload + 24) = table;
+    MakeList2Rec(payload + 32, 0x67, 0, 4);
+    // terminator at +36
 
-    const int stride = PARTICLE_BASE_BYTES;
+    const int stride = PARTICLE_BASE_BYTES + 0x40;
     BYTE* particles = new BYTE[stride];
     ZeroMemory(particles, stride);
 
@@ -708,9 +738,10 @@ static bool TestSpawn0x67()
 
     bool pass = (g.particleCount == 1);
     ChanWord* w = (ChanWord*)particles;
-    if (!Approx(w[P_DW_POS].f, -5.0f * 2.0f * 60.0f)) pass = false;
-    if (!Approx(w[P_DW_POS + 1].f, 0.0f)) pass = false;
-    if (!Approx(w[P_DW_POS + 2].f, 2.0f * 2.0f * 60.0f)) pass = false;
+    // AltanaView 0x67 sets pos = -channel * lifetimeSec * 60.
+    if (!Approx(w[P_DW_POS].f, -1.0f * 2.0f * 60.0f)) pass = false;
+    if (!Approx(w[P_DW_POS + 1].f, -2.0f * 2.0f * 60.0f)) pass = false;
+    if (!Approx(w[P_DW_POS + 2].f, -3.0f * 2.0f * 60.0f)) pass = false;
     delete[] particles;
     return pass;
 }
@@ -799,8 +830,8 @@ static bool TestSpawn0x55()
     return pass;
 }
 
-// Non-zero anchor: pos starts at the anchor, 0x4F offsets are relative to it,
-// and 0x08/0x41 compute their direction from (pos - anchor).
+// AltanaView keeps pos relative to the group anchor (pos starts at zero);
+// 0x4F offsets accumulate in pos and 0x08/0x41 normalize that relative pos.
 static bool TestSpawnAnchorDirection()
 {
     BYTE table[0x40];
@@ -843,10 +874,11 @@ static bool TestSpawnAnchorDirection()
 
     bool pass = (g.particleCount == 1);
     ChanWord* w = (ChanWord*)particles;
-    // anchor (10,-2,3) + point (0,5,0)
-    if (!Approx(w[P_DW_POS].f, 10.0f)) pass = false;
-    if (!Approx(w[P_DW_POS + 1].f, 3.0f)) pass = false;
-    if (!Approx(w[P_DW_POS + 2].f, 3.0f)) pass = false;
+    // pos is relative to the anchor: point table (0,5,0); anchor is added
+    // only in BuildParticleMatrix.
+    if (!Approx(w[P_DW_POS].f, 0.0f)) pass = false;
+    if (!Approx(w[P_DW_POS + 1].f, 5.0f)) pass = false;
+    if (!Approx(w[P_DW_POS + 2].f, 0.0f)) pass = false;
     // direction (0,1,0) * 3
     ChanWord* e08 = ParticleExt(particles, 2);
     if (!Approx(e08[0].f, 0.0f) || !Approx(e08[1].f, 3.0f) || !Approx(e08[2].f, 0.0f)) pass = false;
@@ -858,7 +890,8 @@ static bool TestSpawnAnchorDirection()
     return pass;
 }
 
-// 0x06 sphere offset is centered on the group anchor.
+// 0x06 sphere offset is centered at the relative origin (anchor is added
+// later by the matrix builder).
 static bool TestSpawn0x06Anchor()
 {
     BYTE payload[32];
@@ -888,9 +921,9 @@ static bool TestSpawn0x06Anchor()
 
     bool pass = (g.particleCount == 1);
     ChanWord* w = (ChanWord*)particles;
-    float dx = w[P_DW_POS].f - 10.0f;
-    float dy = w[P_DW_POS + 1].f + 2.0f;
-    float dz = w[P_DW_POS + 2].f - 3.0f;
+    float dx = w[P_DW_POS].f;
+    float dy = w[P_DW_POS + 1].f;
+    float dz = w[P_DW_POS + 2].f;
     float dist = sqrtf(dx * dx + dy * dy + dz * dz);
     if (!Approx(dist, 2.0f)) pass = false;
     delete[] particles;
@@ -990,6 +1023,7 @@ static bool TestSpawnChild44And6A()
         g.particleCap = 1;
         g.particleBytes = stride;
         g.particles = particles;
+        g.groupFlags = 0x80u; // skip the camera-basis branch in this unit test
         for (int i = 0; i < 16; i++) g.transform[i] = 200.0f + (float)i;
 
         SpawnParticle(&g);
@@ -1193,6 +1227,10 @@ static bool TestUpdateKeyframeField()
     ChanWord* w = (ChanWord*)particles;
     w[P_DW_AGE].f = 1.0f;
     w[P_DW_RATIO].f = 0.5f;
+    // At ratio 0.5 the first key (0.5, 10) is already reached (rotation
+    // channels store factor*value = 10*pi).
+    w[P_DW_POS].f = 10.0f;
+    w[P_DW_ROT].f = 10.0f * 3.14159265f;
     ParticleExt(particles, 4)->p = kf; // cursor at ext[ch+1], ch = 3
 
     ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
@@ -1418,6 +1456,7 @@ static bool TestUpdateTexParamKeyframe()
     ChanWord* w = (ChanWord*)particles;
     w[P_DW_AGE].f = 1.0f;
     w[P_DW_RATIO].f = 0.5f;
+    for (int i = 0; i < 3; i++) w[P_DW_TEXPARAM + i].f = 0.5f;
     ParticleExt(particles, 6)->p = kf; // cursor at ext[ch+1], ch = 5
 
     ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
@@ -1484,7 +1523,8 @@ static bool TestUpdateChildLinks()
     return pass;
 }
 
-// BuildParticleMatrix prepends g->transform unless groupFlags has 0x00800000.
+// BuildParticleMatrix prepends g->transform (AltanaView group transform
+// hierarchy; the legacy 0x00800000 skip was removed).
 static bool TestUpdateMatrixInherit()
 {
     BYTE payload[4];
@@ -1511,9 +1551,9 @@ static bool TestUpdateMatrixInherit()
     bool pass = true;
     if (!Approx(w[P_DW_MATRIX + 12].f, 15.0f)) pass = false;
 
-    g.groupFlags = 0x00800000u; // disable inheritance
+    g.groupFlags = 0x00800000u; // AltanaView still composes the group transform
     ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
-    if (!Approx(w[P_DW_MATRIX + 12].f, 5.0f)) pass = false;
+    if (!Approx(w[P_DW_MATRIX + 12].f, 15.0f)) pass = false;
     delete[] particles;
     return pass;
 }
@@ -1599,20 +1639,20 @@ static bool TestGroupSpawnAndLifetime()
     GroupUpdate(&g, dt);
     if (!Approx(g.frameAccum, 1.0f / 60.0f)) pass = false;
     if (g.spawnCounter != 2) pass = false;
-    if (g.particleCount != 0) pass = false; // lifetime 1 frame -> expired/removed
+    if (g.particleCount != 2) pass = false; // spawned after removal; age = dt
     if (g.dying) pass = false;
 
     GroupUpdate(&g, dt);
     if (!Approx(g.frameAccum, 2.0f / 60.0f)) pass = false;
     if (g.spawnCounter != 4) pass = false;
-    if (g.particleCount != 0) pass = false;
+    if (g.particleCount != 2) pass = false; // old 2 removed, new 2 spawned
     if (g.dying) pass = false;
 
     GroupUpdate(&g, dt);
     if (!Approx(g.frameAccum, 3.0f / 60.0f)) pass = false;
     if (g.spawnCounter != 4) pass = false; // duration reached: stop spawning
     if (!g.dying) pass = false;
-    if (g.particleCount != 0) pass = false;
+    if (g.particleCount != 0) pass = false; // previous 2 expired/removed
 
     GroupUpdate(&g, dt);
     if (!Approx(g.frameAccum, 4.0f / 60.0f)) pass = false;
@@ -1638,14 +1678,14 @@ static bool TestChildLimits()
     ZeroMemory(&parent, sizeof(parent));
     parent.chunk = dummy;
     parent.depth = 8;
-    if (CreateChildGroupFromChunk(&parent, dummy) != NULL) return false;
+    if (CreateChildGroupFromChunk(&parent, dummy, 1.0f, false) != NULL) return false;
     if (parent.childCount != 0) return false;
 
     ZeroMemory(&parent, sizeof(parent));
     parent.chunk = dummy;
     parent.depth = 0;
     parent.childCount = MAX_EFFECT_CHILDREN;
-    if (CreateChildGroupFromChunk(&parent, dummy) != NULL) return false;
+    if (CreateChildGroupFromChunk(&parent, dummy, 1.0f, false) != NULL) return false;
     if (parent.childCount != MAX_EFFECT_CHILDREN) return false;
     return true;
 }

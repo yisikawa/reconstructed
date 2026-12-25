@@ -5,7 +5,7 @@
 class EffectElement
 {
 public:
-    EffectElement() : m_color(0xFFFFFFFF), m_uvU(0.0f), m_uvV(0.0f), m_child(NULL), m_sourceFile(NULL) {}
+    EffectElement() : m_color(0x80808080u), m_uvU(0.0f), m_uvV(0.0f), m_child(NULL), m_sourceFile(NULL) {}
     virtual ~EffectElement() {}
     virtual BOOL Setup(BYTE* chunk) = 0;
     // Draw with per-particle parameters (design §5.8):

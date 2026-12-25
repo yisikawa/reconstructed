@@ -104,74 +104,25 @@ static bool List2Range(const EffectGroup* g, const BYTE** start, const BYTE** en
     return ListRange(g, 1, start, end);
 }
 
-static bool List2HasType(const EffectGroup* g, int wanted)
-{
-    const BYTE* start = NULL;
-    const BYTE* end = NULL;
-    if (!List2Range(g, &start, &end)) return false;
-    const BYTE* rec = start;
-    while (rec + 4 <= end && RecType(rec) != 0) {
-        int len = RecLen(rec);
-        if (len <= 0 || rec + len > end) break;
-        if (RecType(rec) == wanted) return true;
-        const BYTE* next = rec;
-        if (!AdvanceRecord(&next, start, end)) break;
-        rec = next;
-    }
-    return false;
-}
+static void BuildParticleMatrix(EffectGroup* g, BYTE* p, bool viewBasis,
+                                bool groundCorrection);
+static void GetCameraBasisAndEye(D3DXMATRIX* basis, float eye[3]);
 
-// Legacy list2 0x07 speed: last 0x08 rec+4 plus a random fraction of the
-// last 0x41 rec+4 (same combination as the pre-Task-3 runtime).
-static float LegacySpawnSpeed(const EffectGroup* g)
-{
-    const BYTE* start = NULL;
-    const BYTE* end = NULL;
-    if (!List2Range(g, &start, &end)) return 0.0f;
-    const BYTE* last08 = NULL; int len08 = 0;
-    const BYTE* last41 = NULL; int len41 = 0;
-    const BYTE* rec = start;
-    while (rec + 4 <= end && RecType(rec) != 0) {
-        int len = RecLen(rec);
-        if (len <= 0 || rec + len > end) break;
-        if (RecType(rec) == 0x08) { last08 = rec; len08 = len; }
-        else if (RecType(rec) == 0x41) { last41 = rec; len41 = len; }
-        const BYTE* next = rec;
-        if (!AdvanceRecord(&next, start, end)) break;
-        rec = next;
-    }
-    float speed = 0.0f;
-    if (last08 && RecHasField(last08, len08, 4, 4)) speed = *(const float*)(last08 + 4);
-    if (last41 && RecHasField(last41, len41, 4, 4))
-        speed += Rand01() * *(const float*)(last41 + 4);
-    return speed;
-}
-
-static bool DirectionFromAnchor(const EffectGroup* g, BYTE* p, float out[3])
+// AltanaView FUN_0040e650 0x08/0x41: D3DXVec3Normalize on the particle's
+// relative position field (pos starts at zero; the group anchor is added only
+// when the draw/child matrix is built).
+static bool DirectionFromPosition(BYTE* p, float out[3])
 {
     const float* pos = PF(p, P_DW_POS);
-    float dx = pos[0] - g->anchor[0];
-    float dy = pos[1] - g->anchor[1];
-    float dz = pos[2] - g->anchor[2];
+    float dx = pos[0];
+    float dy = pos[1];
+    float dz = pos[2];
     float len = sqrtf(dx * dx + dy * dy + dz * dz);
     if (len <= 0.0f) return false;
     out[0] = dx / len;
     out[1] = dy / len;
     out[2] = dz / len;
     return true;
-}
-
-static void NormalizeVec3(float v[3])
-{
-    float len = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    if (len > 0.0f) {
-        float inv = 1.0f / len;
-        v[0] *= inv;
-        v[1] *= inv;
-        v[2] *= inv;
-    } else {
-        v[0] = v[1] = v[2] = 0.0f;
-    }
 }
 
 static void LogSpawnUnhandled(const EffectGroup* g, int type)
@@ -184,8 +135,7 @@ static void LogSpawnUnhandled(const EffectGroup* g, int type)
 }
 
 static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
-                             const BYTE* rec, int len,
-                             bool has07, float legacySpeed)
+                             const BYTE* rec, int len)
 {
     int type = RecType(rec);
     int ch = RecChannel(rec);
@@ -229,65 +179,54 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
         break;
 
     case 0x06: {
-        // random offset on a sphere: radius in [rec+8, rec+8 + rec+4],
-        // rotated by random yaw/pitch/roll (pre-Task-3 formula)
+        // AltanaView FUN_0040e650: radius = rec+8 + rand*rec+4,
+        // yaw = rand*2pi, pitch = rand*(pi/2) - pi/2.
+        // pos += (cos(pitch)cos(yaw), sin(pitch), cos(pitch)sin(yaw)) * radius
         if (!RecHasField(rec, len, 4, 8)) break;
         float radius = *(const float*)(rec + 8) + Rand01() * *(const float*)(rec + 4);
-        float roll   = Rand01() * 6.283185f;
-        float pitch  = Rand01() * 6.283185f;
-        float yaw    = Rand01() * 6.283185f;
-        D3DXMATRIX rm;
-        D3DXMatrixRotationYawPitchRoll(&rm, yaw, pitch, roll);
-        D3DXVECTOR3 unit(radius, 0.0f, 0.0f);
-        D3DXVECTOR3 v;
-        D3DXVec3TransformCoord(&v, &unit, &rm);
-        pos[0] += v.x;
-        pos[1] += v.y;
-        pos[2] += v.z;
+        float yaw   = Rand01() * 6.2831853f;
+        float pitch = Rand01() * 1.57079637f - 1.57079637f;
+        float cp = cosf(pitch);
+        pos[0] += cp * cosf(yaw) * radius;
+        pos[1] += sinf(pitch) * radius;
+        pos[2] += cp * sinf(yaw) * radius;
         break;
     }
 
     case 0x07: {
-        // random direction scaled per axis, advance pos over the lifetime and
-        // subtract the per-frame velocity (pre-Task-3 formula, channel layout)
-        if (!RecHasField(rec, len, 0x0C, 12)) break;
-        float roll  = Rand01() * 6.283185f;
-        float pitch = Rand01() * 6.283185f;
-        float yaw   = Rand01() * 6.283185f;
-        D3DXMATRIX rm;
-        D3DXMatrixRotationYawPitchRoll(&rm, yaw, pitch, roll);
-        D3DXVECTOR3 unit(1.0f, 0.0f, 0.0f);
-        D3DXVECTOR3 dir;
-        D3DXVec3TransformCoord(&dir, &unit, &rm);
-        float d[3] = {
-            dir.x * *(const float*)(rec + 0x0C),
-            dir.y * *(const float*)(rec + 0x10),
-            dir.z * *(const float*)(rec + 0x14)
-        };
-        NormalizeVec3(d);
-        float dist = (g->lifetimeSec * 60.0f + 1.0f) * legacySpeed;
-        pos[0] += d[0] * dist;
-        pos[1] += d[1] * dist;
-        pos[2] += d[2] * dist;
-        if (ChanOk(stride, ch, 3)) {
-            ext[0].f -= d[0] * legacySpeed;
-            ext[1].f -= d[1] * legacySpeed;
-            ext[2].f -= d[2] * legacySpeed;
-        }
+        // AltanaView FUN_0040e650: speed = rec+8 + rand*rec+4, yaw = rand*2pi,
+        // pitch = rand*(pi/2)-pi/2, rotation = Rz(rec+0x18) * Ry(rec+0x1c),
+        // pos += TransformNormal(vec, rotation); channel is not modified.
+        if (!RecHasField(rec, len, 0x1C, 4)) break;
+        float rad   = *(const float*)(rec + 8) + Rand01() * *(const float*)(rec + 4);
+        float yaw   = Rand01() * 6.2831853f;
+        float pitch = Rand01() * 1.57079637f - 1.57079637f;
+        float cp = cosf(pitch);
+        D3DXVECTOR3 v(
+            cp * cosf(yaw) * *(const float*)(rec + 0x0C) * rad,
+            sinf(pitch) * *(const float*)(rec + 0x10) * rad,
+            cp * sinf(yaw) * *(const float*)(rec + 0x14) * rad);
+        D3DXMATRIX rz, ry, rm;
+        D3DXMatrixRotationZ(&rz, *(const float*)(rec + 0x18));
+        D3DXMatrixRotationY(&ry, *(const float*)(rec + 0x1C));
+        D3DXMatrixMultiply(&rm, &rz, &ry);
+        D3DXVECTOR3 out;
+        D3DXVec3TransformNormal(&out, &v, &rm);
+        pos[0] += out.x;
+        pos[1] += out.y;
+        pos[2] += out.z;
         break;
     }
 
     case 0x08:
     case 0x41: {
-        // velocity along the anchor->spawn-position direction, accumulated in
-        // the record's channel vector (pre-Task-3 dpos, AltanaView ext = pfVar14).
-        // With a 0x07 record present the legacy path applies the speed there.
-        if (has07) break;
+        // AltanaView FUN_0040e650: normalize the particle's relative pos and
+        // add direction * (rec+4) (0x41: multiplied by Rand01) to the channel.
         if (!RecHasField(rec, len, 4, 4)) break;
         float amount = *(const float*)(rec + 4);
         if (type == 0x41) amount *= Rand01();
         float dir[3];
-        if (!DirectionFromAnchor(g, p, dir)) break;
+        if (!DirectionFromPosition(p, dir)) break;
         if (ChanOk(stride, ch, 3)) {
             ext[0].f += dir[0] * amount;
             ext[1].f += dir[1] * amount;
@@ -363,23 +302,51 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
         break;
 
     case 0x1F: {
-        // spiral placement (AltanaView formula ported by the pre-Task-3 runtime)
-        float f1  = FieldF(rec, len, 4, 0.0f);
-        float f2  = FieldF(rec, len, 8, 0.0f);
-        float f6  = FieldF(rec, len, 0x0C, 0.0f);
-        float f2b = FieldF(rec, len, 0x14, 0.0f);
-        float f3  = FieldF(rec, len, 0x20, 0.0f);
-        float f4  = FieldF(rec, len, 0x24, 0.0f);
+        // AltanaView FUN_0040e650 exact spiral placement:
+        // rad = rec+8 + rand*rec+4
+        // angle = rec+0x2c == 0 ? rand*2pi : spawnCounter*2pi/(rec+0x2c+1)
+        // range = rec+0x20 + uniform(-rec+0x24, +rec+0x24)
+        // vec = (cos(range)*rec+0xc*cos(angle)*rad,
+        //        sin(range)*rec+0x10*rad,
+        //        cos(range)*rec+0x14*sin(angle)*rad)
+        // rotation = Rz(rec+0x18) * Ry(rec+0x1c)
+        // pos += TransformNormal(vec, rotation)
+        float fRange = FieldF(rec, len, 4, 0.0f);
+        float fBase  = FieldF(rec, len, 8, 0.0f);
+        float sx     = FieldF(rec, len, 0x0C, 0.0f);
+        float sy     = FieldF(rec, len, 0x10, 0.0f);
+        float sz     = FieldF(rec, len, 0x14, 0.0f);
+        float rotZ   = FieldF(rec, len, 0x18, 0.0f);
+        float rotY   = FieldF(rec, len, 0x1C, 0.0f);
+        float baseY  = FieldF(rec, len, 0x20, 0.0f);
+        float rangeY = FieldF(rec, len, 0x24, 0.0f);
         int div = RecHasField(rec, len, 0x2C, 4) ? *(const int*)(rec + 0x2C) : 0;
-        float rad = Rand01() * f1 + f2;
-        float denom = (float)(div + 1);
-        float ang = (denom != 0.0f)
-            ? ((float)g->spawnCounter * 6.283185f) / denom
-            : 0.0f;
-        float rnd = Rand01() * f4;
-        pos[0] += cosf(ang) * f6 * rad;
-        pos[1] += rnd + f3;
-        pos[2] += sinf(ang) * f2b * rad;
+
+        float rad = Rand01() * fRange + fBase;
+        float ang = (div == 0)
+            ? (Rand01() * 6.2831853f)
+            : ((float)g->spawnCounter * 6.2831853f) / (float)(div + 1);
+        float rng = baseY + (Rand01() * 2.0f - 1.0f) * rangeY;
+        float cr = cosf(rng), sr = sinf(rng);
+        float ca = cosf(ang), sa = sinf(ang);
+        D3DXVECTOR3 v(cr * sx * ca * rad,
+                      sr * sy * rad,
+                      cr * sz * sa * rad);
+        D3DXMATRIX rz, ry, rm;
+        D3DXMatrixRotationZ(&rz, rotZ);
+        D3DXMatrixRotationY(&ry, rotY);
+        D3DXMatrixMultiply(&rm, &rz, &ry);
+        int flag = RecHasField(rec, len, 0x28, 4) ? *(const int*)(rec + 0x28) : 0;
+        if (flag == 1 && (g->groupFlags & 0xc) != 0xc) {
+            D3DXMATRIX basis;
+            GetCameraBasisAndEye(&basis, NULL);
+            D3DXMatrixMultiply(&rm, &rm, &basis);
+        }
+        D3DXVECTOR3 out;
+        D3DXVec3TransformNormal(&out, &v, &rm);
+        pos[0] += out.x;
+        pos[1] += out.y;
+        pos[2] += out.z;
         break;
     }
 
@@ -430,13 +397,24 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
         // and must not be created when the channel does not fit the record.
         if (!ChanOk(stride, ch, 1)) break;
         BYTE* childChunkPtr = RecHasField(rec, len, 8, 4) ? *(BYTE**)(rec + 8) : NULL;
-        EffectGroup* child = childChunkPtr ? CreateChildGroupFromChunk(g, childChunkPtr) : NULL;
+        // AltanaView FUN_0040e650 passes the parent particle lifetime as the
+        // child group's duration (FUN_0040d5a0 param_3).
+        EffectGroup* child = childChunkPtr
+            ? CreateChildGroupFromChunk(g, childChunkPtr, g->lifetimeSec, false)
+            : NULL;
         ext[0].p = child;
         if (child) {
-            if (type == 0x44)
+            if (type == 0x44) {
                 CopyParticleStateToGroup(child, p);   // full state block copy
-            else
-                SyncChildTransform(child, g->transform); // transform init only
+            } else {
+                // AltanaView: child+0x5d=1, then FUN_0040f8b0(parent particle,
+                // child+0x60). Build from the parent particle's current
+                // pos/rot/scale instead of copying the group transform.
+                // AltanaView 0x6A passes f8b0 arg3=1 (camera basis);
+                // 0x53 passes arg3=0. Both pass arg4=0 (no ground correction).
+                BuildParticleMatrix(g, p, type == 0x6A, false);
+                SyncChildTransform(child, (const float*)PF(p, P_DW_MATRIX));
+            }
         }
         break;
     }
@@ -486,10 +464,14 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
     }
 
     case 0x67: {
+        // AltanaView FUN_0040e650 0x67: pos = -channel * lifetimeSec * 60
+        // (the source is the channel extension vector, not pos itself).
+        if (!ChanOk(stride, ch, 3)) break;
         float lifeFrames = g->lifetimeSec * 60.0f;
-        pos[0] = -pos[0] * lifeFrames;
-        pos[1] = -pos[1] * lifeFrames;
-        pos[2] = -pos[2] * lifeFrames;
+        ChanWord* cext = ParticleExt(p, ch);
+        pos[0] = -cext[0].f * lifeFrames;
+        pos[1] = -cext[1].f * lifeFrames;
+        pos[2] = -cext[2].f * lifeFrames;
         break;
     }
 
@@ -532,16 +514,8 @@ void SpawnParticle(EffectGroup* g)
     memcpy(&w[P_DW_MATRIX], g->transform, 16 * sizeof(float));
     w[P_DW_GROUP].p     = g;
     w[P_DW_GROUPID].u   = g->id;
-    // Legacy spawn parity: the pre-Task-3 runtime initialized pos from the
-    // type1 anchor (rec+0x14..0x1C, stored in g->anchor) before processing
-    // list2. All list2 position offsets (0x06/0x07/0x1F/0x4F/0x67) and the
-    // anchor-relative 0x08/0x41 direction are computed from this base.
-    w[P_DW_POS].f       = g->anchor[0];
-    w[P_DW_POS + 1].f   = g->anchor[1];
-    w[P_DW_POS + 2].f   = g->anchor[2];
-
-    bool has07 = List2HasType(g, 0x07);
-    float legacySpeed = has07 ? LegacySpawnSpeed(g) : 0.0f;
+    // AltanaView starts particle pos at zero; the group anchor is added when
+    // the particle transform matrix is built (FUN_0040f8b0).
 
     const BYTE* start = NULL;
     const BYTE* end = NULL;
@@ -550,7 +524,7 @@ void SpawnParticle(EffectGroup* g)
         while (rec + 4 <= end && RecType(rec) != 0) {
             int len = RecLen(rec);
             if (len <= 0 || rec + len > end) break;
-            ApplySpawnRecord(g, p, stride, rec, len, has07, legacySpeed);
+            ApplySpawnRecord(g, p, stride, rec, len);
             const BYTE* next = rec;
             if (!AdvanceRecord(&next, start, end)) break;
             rec = next;
@@ -565,33 +539,116 @@ void SpawnParticle(EffectGroup* g)
 // Per-frame particle channel updates (design §5.6, AltanaView FUN_0040f4b0)
 // =============================================================================
 
-// Build the particle's 4x4 world matrix from pos/rot/scale. The pre-Task-3
-// DrawParticleSprite order (scale -> rotY -> rotX -> rotZ -> translation) is
-// kept; when groupFlags bit 0x00800000 is clear the group transform is
-// prepended (inherited), otherwise the particle-only matrix is used.
-static void BuildParticleMatrix(EffectGroup* g, BYTE* p)
+// AltanaView's camera-basis matrix (0x45d694) / camera position (0x45d6e0)
+// are the view rotation and eye of the active camera. Palladium's equivalent
+// is the current D3D view matrix rotation and its inverse-translation eye.
+static void GetCameraBasisAndEye(D3DXMATRIX* basis, float eye[3])
+{
+    D3DXMATRIX view;
+    bool have = false;
+    if (g_pD3DDevice) {
+        D3DMATRIX m;
+        if (SUCCEEDED(g_pD3DDevice->GetTransform(D3DTS_VIEW, &m))) {
+            memcpy(&view, &m, sizeof(view));
+            have = true;
+        }
+    }
+    if (!have) {
+        D3DXVECTOR3 e(0.0f, 0.05f, -5.0f), a(0.0f, 0.0f, 0.0f), u(0.0f, -1.0f, 0.0f);
+        D3DXMatrixLookAtLH(&view, &e, &a, &u);
+    }
+    D3DXMatrixIdentity(basis);
+    basis->_11 = view._11; basis->_12 = view._12; basis->_13 = view._13;
+    basis->_21 = view._21; basis->_22 = view._22; basis->_23 = view._23;
+    basis->_31 = view._31; basis->_32 = view._32; basis->_33 = view._33;
+    if (eye) {
+        D3DXMATRIX inv;
+        if (D3DXMatrixInverse(&inv, NULL, &view)) {
+            eye[0] = inv._41; eye[1] = inv._42; eye[2] = inv._43;
+        } else {
+            eye[0] = 0.0f; eye[1] = 0.05f; eye[2] = -5.0f;
+        }
+    }
+}
+
+// AltanaView FUN_0040f8b0 particle/child transform:
+//   default rotation = Rz * Ry * Rx (row-vector); groupFlags & 0x200 selects
+//   the alternate Euler formula.
+//   scale order: R*S if groupFlags & 2, otherwise S*R.
+//   viewBasis = f8b0 arg3 (billboard to camera basis, 0x45d694).
+//   groundCorrection = f8b0 arg4 (camera-depth ground scaling using 0x1d0).
+//   translation = group anchor + particle pos (pos is relative to anchor).
+// The group transform (child follow) is composed on the left; the old
+// 0x800000 skip was a Palladium assumption and has been removed.
+static void BuildParticleMatrix(EffectGroup* g, BYTE* p, bool viewBasis,
+                                bool groundCorrection)
 {
     if (!g || !p) return;
     const float* pos = PF(p, P_DW_POS);
     const float* rot = PF(p, P_DW_ROT);
     const float* scl = PF(p, P_DW_SCALE);
 
-    D3DXMATRIX world, tmp;
-    D3DXMatrixIdentity(&world);
-    if ((g->groupFlags & 0x00800000u) == 0)
-        memcpy(&world, g->transform, 16 * sizeof(float));
+    D3DXMATRIX R, S, local, tmp, world;
+    D3DXMatrixIdentity(&R);
+    if (g->groupFlags & 0x200u) {
+        float cx = cosf(rot[0]), sx = sinf(rot[0]);
+        float cy = cosf(rot[1]), sy = sinf(rot[1]);
+        float cz = cosf(rot[2]), sz = sinf(rot[2]);
+        R._11 = cz * cy;
+        R._12 = sz * cy;
+        R._13 = -sy;
+        R._21 = sy * sx * cz - sz * cx;
+        R._22 = cz * cx + sz * sy * sx;
+        R._23 = sx * cy;
+        R._31 = sz * sx + sy * cz * cx;
+        R._32 = sz * sy * cx - sx * cz;
+        R._33 = cy * cx;
+    } else {
+        D3DXMatrixRotationZ(&R, rot[2]);
+        D3DXMatrixRotationY(&tmp, rot[1]);
+        D3DXMatrixMultiply(&R, &R, &tmp);
+        D3DXMatrixRotationX(&tmp, rot[0]);
+        D3DXMatrixMultiply(&R, &R, &tmp);
+    }
+    D3DXMatrixScaling(&S, scl[0], scl[1], scl[2]);
+    if (g->groupFlags & 0x2u)
+        D3DXMatrixMultiply(&local, &R, &S);
+    else
+        D3DXMatrixMultiply(&local, &S, &R);
 
-    D3DXMatrixScaling(&tmp, scl[0], scl[1], scl[2]);
-    D3DXMatrixMultiply(&world, &world, &tmp);
-    D3DXMatrixRotationY(&tmp, rot[1]);
-    D3DXMatrixMultiply(&world, &world, &tmp);
-    D3DXMatrixRotationX(&tmp, rot[0]);
-    D3DXMatrixMultiply(&world, &world, &tmp);
-    D3DXMatrixRotationZ(&tmp, rot[2]);
-    D3DXMatrixMultiply(&world, &world, &tmp);
-    D3DXMatrixTranslation(&tmp, pos[0], pos[1], pos[2]);
-    D3DXMatrixMultiply(&world, &world, &tmp);
+    // AltanaView: when flags&0xc0==0 and arg3 != 0, multiply by camera basis.
+    // (The flags&0xc0 axis/billboard sub-branches are not implemented yet.)
+    if (viewBasis && (g->groupFlags & 0xc0u) == 0) {
+        GetCameraBasisAndEye(&tmp, NULL /*unused*/);
+        D3DXMatrixMultiply(&local, &local, &tmp);
+    }
 
+    local._41 = g->anchor[0] + pos[0];
+    local._42 = g->anchor[1] + pos[1];
+    local._43 = g->anchor[2] + pos[2];
+
+    if (groundCorrection && (g->groupFlags & 0x200000u) == 0) {
+        D3DXMATRIX basis;
+        float eye[3];
+        GetCameraBasisAndEye(&basis, eye);
+        float vx = eye[0] - local._41;
+        float vy = eye[1] - local._42;
+        float vz = eye[2] - local._43;
+        float len = sqrtf(vx * vx + vy * vy + vz * vz);
+        if (len > 0.0f) {
+            float nx = vx / len, ny = vy / len, nz = vz / len;
+            float factor = (len + g->groundValue) / len;
+            local._11 *= factor; local._12 *= factor; local._13 *= factor;
+            local._21 *= factor; local._22 *= factor; local._23 *= factor;
+            local._31 *= factor; local._32 *= factor; local._33 *= factor;
+            local._41 = local._41 * factor - g->groundValue * nx;
+            local._42 = local._42 * factor - g->groundValue * ny;
+            local._43 = local._43 * factor - g->groundValue * nz;
+        }
+    }
+
+    memcpy(&world, g->transform, 16 * sizeof(float));
+    D3DXMatrixMultiply(&world, &world, &local);
     memcpy(PF(p, P_DW_MATRIX), &world, 16 * sizeof(float));
 }
 
@@ -651,8 +708,8 @@ static void ApplyUpdateRecord(EffectGroup* g, BYTE* p, int stride,
     if (type >= 0x0F && type <= 0x21) {
         if (!ChanOk(stride, ch + 1, 1)) return;
         float factor = (type >= 0x12 && type <= 0x14) ? 3.14159265f : 1.0f;
-        PF(p, type + 0x11)[0] =
-            EvalKeyframe(ParticleExt(p, ch + 1), oldRatio, newRatio, factor);
+        EvalKeyframe(ParticleExt(p, ch + 1), PF(p, type + 0x11),
+                     oldRatio, newRatio, factor);
         return;
     }
 
@@ -684,8 +741,8 @@ static void ApplyUpdateRecord(EffectGroup* g, BYTE* p, int stride,
     // 0x35-0x37 keyframe interpolation into P_DW_TEXPARAM[0..2] (field = type+2)
     if (type >= 0x35 && type <= 0x37) {
         if (!ChanOk(stride, ch + 1, 1)) return;
-        PF(p, type + 2)[0] =
-            EvalKeyframe(ParticleExt(p, ch + 1), oldRatio, newRatio, 1.0f);
+        EvalKeyframe(ParticleExt(p, ch + 1), PF(p, type + 2),
+                     oldRatio, newRatio, 1.0f);
         return;
     }
 
@@ -695,7 +752,9 @@ static void ApplyUpdateRecord(EffectGroup* g, BYTE* p, int stride,
         if (!ChanOk(stride, ch, 1)) return;
         EffectGroup* child = FindChildGroup(g, ParticleExt(p, ch)->p);
         if (child) {
-            BuildParticleMatrix(g, p);
+            // AltanaView f4b0: 0x46 passes arg3=1, 0x33 passes arg3=0;
+            // arg4=0 for both.
+            BuildParticleMatrix(g, p, type == 0x46, false);
             SyncChildTransform(child, (const float*)PF(p, P_DW_MATRIX));
         }
         return;
@@ -752,7 +811,9 @@ void ParticleFrameUpdate(EffectGroup* g, BYTE* p, float dt)
         }
     }
 
-    BuildParticleMatrix(g, p);
+    // AltanaView FUN_0040e300: arg3 = groupFlags & 1 (billboard), arg4 = 1
+    // (ground correction) when building the draw matrix.
+    BuildParticleMatrix(g, p, (g->groupFlags & 1u) != 0, true);
 }
 
 // =============================================================================
@@ -851,6 +912,66 @@ static void RemoveChildAt(EffectGroup* g, int index)
     g->children[g->childCount] = NULL;
 }
 
+// AltanaView FUN_00410090: called for a particle whose age crossed lifetime.
+// list4 0x01 children copy the particle state and spawn their batch with the
+// negative overrun dt; list4 0x05 (group+0x5e) restarts the particle.
+static void HandleParticleExpiry(EffectGroup* g, BYTE* p, float overrunDt)
+{
+    const BYTE* start = NULL;
+    const BYTE* end = NULL;
+    if (ListRange(g, 3, &start, &end)) {
+        const BYTE* rec = start;
+        while (rec + 4 <= end && RecType(rec) != 0) {
+            int len = RecLen(rec);
+            if (len <= 0 || rec + len > end) break;
+            if (RecType(rec) == 0x01 && RecHasField(rec, len, 8, 4)) {
+                EffectGroup* child = *(EffectGroup**)(rec + 8);
+                if (child) {
+                    CopyParticleStateToGroup(child, p);
+                    SpawnChildBatch(child, overrunDt);
+                }
+            }
+            const BYTE* next = rec;
+            if (!AdvanceRecord(&next, start, end)) break;
+            rec = next;
+        }
+    }
+    if (!g->persistParticles) return;
+
+    ChanWord* w = (ChanWord*)p;
+    w[P_DW_RATIO].f = 0.0f;
+    w[P_DW_AGE].f = 0.0f;
+    float* rot = PF(p, P_DW_ROT);
+    for (int i = 0; i < 3; i++) {
+        float q = floorf(rot[i] / 6.2831853f);
+        rot[i] -= q * 6.2831853f;
+    }
+    float* uv = PF(p, P_DW_UV);
+    uv[0] -= floorf(uv[0]);
+    uv[1] -= floorf(uv[1]);
+    int stride = ParticleStrideOf(g);
+    if (ListRange(g, 1, &start, &end)) {
+        const BYTE* rec = start;
+        while (rec + 4 <= end && RecType(rec) != 0) {
+            int len = RecLen(rec);
+            if (len <= 0 || rec + len > end) break;
+            int type = RecType(rec);
+            if (((type >= 0x21 && type <= 0x2F) ||
+                 (type >= 0x33 && type <= 0x36) ||
+                 (type >= 0x59 && type <= 0x5B)) &&
+                RecHasField(rec, len, 8, 4)) {
+                int ch = RecChannel(rec);
+                if (ChanOk(stride, ch + 1, 1))
+                    ParticleExt(p, ch + 1)->p = *(const void**)(rec + 8);
+            }
+            const BYTE* next = rec;
+            if (!AdvanceRecord(&next, start, end)) break;
+            rec = next;
+        }
+    }
+    ParticleFrameUpdate(g, p, overrunDt);
+}
+
 // Time-based spawn, per-particle update/expiry and recursive child lifecycle
 // (AltanaView FUN_0040e0b0 equivalent, design §5.7).
 void GroupUpdate(EffectGroup* g, float dt)
@@ -861,23 +982,8 @@ void GroupUpdate(EffectGroup* g, float dt)
 
     InitGroupTransform(g);
 
-    g->frameAccum += dt;
-    if (g->spawnBatchCount <= 0 && g->spawnCount > 0)
-        g->spawnBatchCount = g->spawnCount;
-
-    if (g->spawnTimerSec > 0.0f)
-        g->spawnTimerSec -= dt;
-    int batch = g->spawnBatchCount > 0 ? g->spawnBatchCount : 1;
-    while (g->spawnTimerSec <= 0.0f && g->frameAccum < g->durationSec) {
-        for (int i = 0; i < batch; i++)
-            SpawnParticle(g);
-        g->spawnTimerSec += g->spawnPeriodSec;
-        if (g->spawnPeriodSec <= 0.0f) break; // malformed: avoid spinning
-    }
-    if (g->frameAccum >= g->durationSec)
-        g->dying = true;
-
-    // Per-particle update, then compact away expired particles.
+    // AltanaView FUN_0040e0b0 updates existing particles and removes expired
+    // ones before running the spawn loop.
     if (g->particles) {
         int stride = ParticleStrideOf(g);
         int i = 0;
@@ -885,17 +991,53 @@ void GroupUpdate(EffectGroup* g, float dt)
             BYTE* p = g->particles + i * stride;
             ParticleFrameUpdate(g, p, dt);
             float age = ((ChanWord*)p)[P_DW_AGE].f;
-            if (age >= g->lifetimeSec) {
-                int remaining = g->particleCount - i - 1;
-                if (remaining > 0)
-                    memmove(p, p + stride, (size_t)remaining * stride);
-                g->particleCount--;
-                ZeroMemory(g->particles + g->particleCount * stride, stride);
+            // AltanaView keeps dead particles when list4 0x05 set group+0x5e
+            // and always keeps lifetime<=0 particles (f4b0 returns alive=1).
+            if (g->lifetimeSec > 0.0f && age >= g->lifetimeSec) {
+                float overrun = age - g->lifetimeSec;
+                HandleParticleExpiry(g, p, overrun);
+                if (!g->persistParticles) {
+                    int remaining = g->particleCount - i - 1;
+                    if (remaining > 0)
+                        memmove(p, p + stride, (size_t)remaining * stride);
+                    g->particleCount--;
+                    ZeroMemory(g->particles + g->particleCount * stride, stride);
+                } else {
+                    i++;
+                }
             } else {
                 i++;
             }
         }
     }
+
+    g->frameAccum += dt;
+    if (g->spawnBatchCount <= 0 && g->spawnCount > 0)
+        g->spawnBatchCount = g->spawnCount;
+
+    if (g->spawnTimerSec > 0.0f)
+        g->spawnTimerSec -= dt;
+    int batch = g->spawnBatchCount > 0 ? g->spawnBatchCount : 1;
+    int stride = ParticleStrideOf(g);
+    while (g->spawnTimerSec <= 0.0f && g->frameAccum < g->durationSec) {
+        // AltanaView spawns with dt = +0x58 - +0x50 (time since the exact
+        // spawn time) and FUN_0040e650 ends with FUN_0040f4b0(particle, dt).
+        float spawnDt = (g->spawnTimerSec < 0.0f) ? -g->spawnTimerSec : dt;
+        s_spawnDt = spawnDt;
+        for (int i = 0; i < batch; i++) {
+            int before = g->particleCount;
+            SpawnParticle(g);
+            if (g->particleCount > before) {
+                BYTE* np = g->particles + before * stride;
+                ParticleFrameUpdate(g, np, spawnDt);
+            }
+        }
+        g->spawnTimerSec += g->spawnPeriodSec;
+        if (g->spawnPeriodSec <= 0.0f) break; // malformed: avoid spinning
+    }
+    s_spawnDt = dt;
+    if (g->frameAccum >= g->durationSec)
+        g->dying = true;
 
     // Recursive child update; free children that finished (dying and empty).
     for (int ci = 0; ci < g->childCount && ci < MAX_EFFECT_CHILDREN; ) {
@@ -905,7 +1047,7 @@ void GroupUpdate(EffectGroup* g, float dt)
             continue;
         }
         GroupUpdate(child, dt);
-        if (child->dying && child->particleCount == 0) {
+        if (!child->noAutoEnd && child->dying && child->particleCount == 0) {
             ClearChildReferences(g, child);
             FreeGroupData(child);
             delete child;

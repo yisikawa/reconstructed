@@ -1,12 +1,15 @@
 #pragma once
 #include "palladium.h"
 
-// カーソルが指す (time,value) ペア列を newRatio で線形補間し、factor を掛けて返す。
-// カーソルは次区間へ進む。newRatio は 0..1 にクランプ、cursor が NULL なら 0。
-float EvalKeyframe(ChanWord* cursor, float oldRatio, float newRatio, float factor);
+// AltanaView FUN_0040f820 equivalent. cursor->p points at the base pair
+// (chunk+0x10). The first real key is at cursor->p + 8 bytes; the first
+// interval interpolates from *dest at oldRatio to that key, and each advanced
+// cursor points to the previous key pair.
+void EvalKeyframe(ChanWord* cursor, float* dest, float oldRatio,
+                  float newRatio, float factor);
 // 0..1 クランプ後 *255 した ARGB（A=上位バイト）
 DWORD PackColorRGBA(float r, float g, float b, float a);
-// 各成分 (a*b+127)/255
+// AltanaView FUN_00401f70: 各成分 min(255, (a*b)>>7)（0x80 が等倍）
 DWORD MulColor255(DWORD color, DWORD mul);
 // 2パス目（AltanaView FUN_0040bf00）のパーティクル色:
 // RGB = texColor[0..2]、A = 2 * texColor[3] * particleAlpha（0..1 にクランプ）。

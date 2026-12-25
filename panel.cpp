@@ -62,8 +62,10 @@ void PopulatePanelList(int categoryIndex)
 void ApplyPanelEffect(int effectIndex)
 {
     // Always reload: a different row may share the same DAT path and its name
-    // must update the title.
+    // must update the title. Reset the previous effect's schedule choice so the
+    // new effect picks its own AltanaView default (main).
     g_effectIndex = effectIndex;
+    if (g_selectedSchedule[0] != '\0') g_selectedSchedule[0] = '\0';
     LoadEffect();
 }
 

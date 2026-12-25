@@ -157,6 +157,8 @@ struct EffectGroup
     float  spawnTimerSec;
     int    spawnCounter;
     bool   dying;
+    bool   noAutoEnd;               // AltanaView group+0x5c (never auto-ends)
+    bool   persistParticles;        // AltanaView group+0x5e (list4 0x05)
     bool   transformFromParent;     // AltanaView group+0x5d (skip 0x11 init)
     // Particles (contiguous buffer)
     BYTE*  particles;
@@ -326,7 +328,8 @@ void ChooseDefaultSchedule(void);
 void RefreshScheduleCombo(void);
 BOOL LoadEffectGroup(EffectGroup* g, FFXIFile* file, int id);
 BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk);
-EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk);
+EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk,
+                                       float durationOverride, bool dormant);
 void CreateEffectGroup(Effect* e, int duration, int id);
 
 // effect_runtime

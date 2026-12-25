@@ -183,11 +183,13 @@ void ChooseDefaultSchedule(void)
     if (found) return;
     g_selectedSchedule[0] = '\0';
     if (g_scheduleCount == 0) return;
+    // AltanaView.ini uses Schedule=main by default; prefer main, then target
+    // schedules, then the first available schedule.
     int pick = -1;
     for (int i = 0; i < g_scheduleCount && pick < 0; i++)
-        if (IsTargetScheduleName(g_schedules[i])) pick = i;
-    for (int i = 0; i < g_scheduleCount && pick < 0; i++)
         if (memcmp(g_schedules[i], "main", 4) == 0) pick = i;
+    for (int i = 0; i < g_scheduleCount && pick < 0; i++)
+        if (IsTargetScheduleName(g_schedules[i])) pick = i;
     if (pick < 0) pick = 0;
     lstrcpynA(g_selectedSchedule, g_schedules[pick], 5);
 }
@@ -442,12 +444,15 @@ static void ResolveList4Record(EffectGroup* g, BYTE* rec, int len)
         *(BYTE**)(rec + 8) = c;
         if (c) RememberChildChunk(g, c);
     } else if (type == 0x05) {
-        g->dying = true;
+        // AltanaView FUN_0040d790: list4 0x05 sets group+0x5e; expired
+        // particles are then kept instead of removed in FUN_0040e0b0.
+        g->persistParticles = true;
     }
     // 0x04 / 0x07: ignored
 }
 
-EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk)
+EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk,
+                                       float durationOverride, bool dormant)
 {
     if (!parent || !chunk) return NULL;
     if (parent->depth + 1 > 8) {
@@ -470,12 +475,22 @@ EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk)
     EffectGroup* child = new EffectGroup();
     ZeroMemory(child, sizeof(EffectGroup));
     child->depth = parent->depth + 1;
-    child->durationSec = parent->durationSec;
+    // AltanaView FUN_0040d5a0 param_3 sets both +0x50/+0x58: list2
+    // 0x44/0x53/0x6A children receive the parent particle lifetimeSec, while
+    // list4 0x01 / list2 0x3C children are created dormant (+0x58 = -4.0,
+    // +0x5c/+0x5d = 1) and only run via FUN_0040e600.
+    child->durationSec = dormant ? 0.0f : durationOverride;
     DWORD id = *(DWORD*)chunk;
     if (!LoadEffectGroup(child, parent->file, (int)id)) {
         FreeGroupData(child);
         delete child;
         return NULL;
+    }
+    if (dormant) {
+        child->transformFromParent = true; // AltanaView +0x5d = 1
+        child->noAutoEnd = true;           // AltanaView +0x5c = 1
+    } else if (child->flag79 && child->lifetimeSec != 0.0f) {
+        child->noAutoEnd = true;
     }
     parent->children[parent->childCount++] = child;
     return child;
@@ -485,7 +500,9 @@ static void CreateChildFromRecord(EffectGroup* g, BYTE* rec, int len)
 {
     if (!RecField(rec, len, 8, 4)) return;
     BYTE* childChunkPtr = *(BYTE**)(rec + 8);
-    EffectGroup* child = childChunkPtr ? CreateChildGroupFromChunk(g, childChunkPtr) : NULL;
+    EffectGroup* child = childChunkPtr
+        ? CreateChildGroupFromChunk(g, childChunkPtr, 0.0f, true)
+        : NULL;
     *(EffectGroup**)(rec + 8) = child;
 }
 
@@ -569,6 +586,9 @@ BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk)
     // spawn child groups for list2 0x3C and list4 0x01
     WalkList(g, 1, PASS_CHILDREN);
     WalkList(g, 3, PASS_CHILDREN);
+
+    // AltanaView +0x5c = (chunk[0x79] == 0x10) && lifetime != 0
+    g->noAutoEnd = g->flag79 && g->lifetimeSec != 0.0f;
 
     // particle buffer allocation (after layout and children are known)
     g->spawnTimerSec = 0.0f;

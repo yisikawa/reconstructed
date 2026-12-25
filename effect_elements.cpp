@@ -129,7 +129,8 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
             g_pD3DDevice->SetTexture(0, overrideTex ? overrideTex : m_textures[i]);
             int cnt = m_counts[i];
             g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, cnt, temp + v * 3, 0x24);
-            v += 1 + cnt;
+            // AltanaView advances by count*3 vertices (v is in triangles here).
+            v += cnt;
             drawnGroups++;
         }
     }
@@ -141,7 +142,7 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
         if (ci >= 4) break;
         int cnt = m_counts[ci];
         g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, cnt, temp + v * 3, 0x24);
-        v += 1 + cnt;
+        v += cnt;
     }
     delete[] temp;
     return TRUE;
@@ -181,11 +182,14 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     int lodCount = (int)m_numLod;
     int sel = 0;
     if (lodCount > 0) {
-        while ((float)sel / (float)lodCount < t) {
+        // AltanaView FUN_0040c4e0: lod = (int)(lodCount * particleRatio).
+        sel = (int)((float)lodCount * t);
+        if (sel < 0) sel = 0;
+        if (sel >= lodCount) sel = lodCount - 1;
+        for (int i = 0; i < sel; i++) {
             int c = (int)*(short*)(block + 2);
-            sel++;
+            if (c < 0) return TRUE;
             block += 4 + c * 0x90;
-            if (lodCount <= sel) return TRUE;
         }
         int count = (int)*(short*)(block + 2);
         if (count <= 0) return TRUE;

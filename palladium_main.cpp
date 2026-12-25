@@ -126,6 +126,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     switch (uMsg) {
     case WM_KEYDOWN:
         if (wParam == 'k') {
+            g_selectedSchedule[0] = '\0';
             for (int i = 0; i < 1001; i++) {
                 if (g_effectIndex + 1 >= g_effectNameCount) break;
                 g_effectIndex++;
@@ -134,6 +135,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
             return 0;
         }
         if (wParam == 'm') {
+            g_selectedSchedule[0] = '\0';
             for (int i = 0; i < 1001; i++) {
                 if (g_effectIndex - 1 < 0) break;
                 g_effectIndex--;
