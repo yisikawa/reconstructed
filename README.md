@@ -23,7 +23,7 @@
 | `d3d_gfx.cpp` | Direct3D 9 初期化・テクスチャキャッシュ・フレーム描画 |
 | `sound.cpp` | サウンド (`WaveBuffer` / ADPCM / DirectSound / `.spw` 読み込み) |
 | `effect_elements.cpp` | エレメント描画 (`EffectElementA/B/C`、kind `ring` 用 `EffectElementRing`、`DrawWithParams`・2パス上書き描画) |
-| `effect_channel.h` / `effect_channel.cpp` | チャンネルエンジン共通ヘルパ (`RecLen` / `RecChannel` 等のレコードヘルパ、`RemapPayloadOffset` / `AdvanceRecord`、キーフレーム補間 `EvalKeyframe`、色乗算・2パス色/UV 計算、タイムライン走査ヘルパ) |
+| `effect_channel.h` / `effect_channel.cpp` | チャンネルエンジン共通ヘルパ (`RemapPayloadOffset` / `AdvanceRecord`、キーフレーム補間 `EvalKeyframe`、色乗算・2パス色/UV 計算、タイムライン走査ヘルパ。レコードヘッダの `RecLen` / `RecChannel` は `palladium.h` のインライン関数) |
 | `effect_data.cpp` | エフェクトデータ解析・グループ生成・スケジュール |
 | `effect_runtime.cpp` | パーティクル生成/更新 (`SpawnParticle` / `ParticleFrameUpdate`)・グループ更新・子グループ管理・タイムライン処理・2パス描画 |
 | `panel.cpp` | エフェクトパネル UI |
@@ -119,12 +119,14 @@ cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
 DAT バッファを直接書き換えず、グループチャンクの `chunk+0x90..end` を所有コピー（`payloadCopy`）して list1〜list4 の参照
 （エレメント・キーフレーム・点テーブル `s1pt`・上書きテクスチャ `kori`・子グループ）をコピー側で解決し、
 list2 の記録をパーティクル生成時の初期化（`SpawnParticle`）、list3 の記録を毎フレームのチャンネル更新（`ParticleFrameUpdate`）として実行します。
-グループは時間ベースでパーティクルをスポーンし、list2 `0x44`/`0x53`/`0x6A`・list4 `0x01` で生成する子グループを親が所有して再帰更新します
-（例: シェルの `mah3 → mah2`）。タイムライン（type 7）は `0x02`/`0x03` のグループ・サブスケジュール生成に加え、音イベント、
-`0x3D`/`0x69` のスキップ、`0x3F`/`0x3B`/`0x57` のサブスケジュール生成、`0x05`（スタンドアロンでは world アクション未対応として読み飛ばし）を処理し、
+グループは時間ベースでパーティクルをスポーンし、list2 `0x3C`/`0x44`/`0x53`/`0x6A`・list4 `0x01` で生成する子グループを親が所有して再帰更新します
+（例: シェルの `mah3 → mah2`）。タイムライン（type 7）は `0x02` のグループ生成と `0x03` のサブスケジュール生成に加え、
+`0x3F`（`0x02` と同様の type 5 グループ生成、ID は `rec+0x10`）、音イベント、`0x3D`/`0x69` のスキップ、
+`0x3B`/`0x57` のサブスケジュール生成、`0x05`（スタンドアロンでは world アクション未対応として読み飛ばし）を処理し、
 描画は `DrawWithParams` によるパーティクル単位の行列・色・UV を渡した描画と、`groupFlags bit 0x01000000` + list2 `0x55` テクスチャによる
-2 パス上書き描画（`kori`）を行います。AltanaView が個別処理しない記録型は読み飛ばして初回のみログに残します
-（例: Shell の `yur0:[2] type1D` / `yur0:[3] type0D`、`sf00:[2] type01 kind57`）。
+2 パス上書き描画（`kori`）を行います。AltanaView が個別処理しない記録型は読み飛ばしてログを残します
+（list2/list3 の未処理型は読み込み時の `Unknown` と初回の spawn/update 時 `unhandled` の各 1 回のみ、タイムラインの未処理 op はログなしで時間だけ加算。
+例: Shell の `yur0:[2] type1D` / `yur0:[3] type0D`、`sf00:[2] type01 kind57`）。
 チャンク解決は現在 DAT → 共有 DAT（`ROM\0\0.DAT`）のフォールバックをサポートし、単体テストは `tests\build_tests.bat`
 （`tests/engine_tests.cpp`）で実行できます。
 
