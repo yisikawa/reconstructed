@@ -166,6 +166,10 @@ struct EffectGroup
     // Child groups (owned)
     EffectGroup* children[MAX_EFFECT_CHILDREN];
     int    childCount;
+    // Parent-particle fixed state block (DWORDs 0..0x41 = 0x108 bytes) copied
+    // by list2 0x44 / 0x3C and list3 0x25 (AltanaView stores this at group+0xa0).
+    BYTE   particleState[0x108];
+    bool   hasParticleState;
 };
 
 inline BYTE* ParticleAt(EffectGroup* g, int i) { return g->particles + i * g->particleStride; }

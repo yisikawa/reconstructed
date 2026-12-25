@@ -43,14 +43,25 @@ static bool ChanOk(int stride, int ch, int dwords)
     return bytes <= stride;
 }
 
-// Copy the fixed particle state that matters to a child group (matrix).
+// Copy the parent particle's fixed state block (DWORDs 0..0x41, 0x108 bytes)
+// into a child group (list2 0x44 / 0x3C and list3 0x25).
+// AltanaView FUN_0040e650 copies these 0x42 DWORDs to group+0xa0; Palladium
+// stores them in EffectGroup::particleState and also mirrors the 4x4 matrix
+// into transform (Palladium has no follow-target pointer to track the parent
+// particle, so the child uses the copied matrix as its initial transform).
 static void CopyParticleStateToGroup(EffectGroup* child, BYTE* particle)
 {
     if (!child || !particle) return;
+    memcpy(child->particleState, particle, PARTICLE_BASE_BYTES);
+    child->hasParticleState = true;
     memcpy(child->transform, &((ChanWord*)particle)[P_DW_MATRIX], 16 * sizeof(float));
 }
 
 // Initialize/synchronize a child group's transform from its parent transform.
+// AltanaView FUN_0040f8b0 builds the child matrix (group+0x60) from the parent
+// particle state and the parent anchor; Task 4's interface receives the
+// already-built parent transform, so it is copied here. Unlike 0x44 this does
+// not copy the parent particle state block (hasParticleState stays false).
 void SyncChildTransform(EffectGroup* child, const float parentTransform[16])
 {
     if (!child || !parentTransform) return;
@@ -345,9 +356,11 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
     }
 
     case 0x31:
-        // AltanaView FUN_0040e650 adds a uniform random amount to the channel
-        // vector at this record's channel; in the channel model that vector is
-        // what list3 0x02 adds to pos each frame.
+        // AltanaView FUN_0040e650 (@0x40e650, type 0x31 branch) adds a uniform
+        // random amount to pfVar14 = (float*)(particle + (RecChannel+0x42)*4),
+        // i.e. the channel vector ext[ch..ch+2]; list3 0x02 later adds that
+        // channel vector to pos each frame. Design §5.5 says "pos に加算", but
+        // the REA-verified AltanaView behavior (channel write) is kept here.
         if (ChanOk(stride, ch, 3) && RecHasField(rec, len, 4, 4)) {
             float rv = Rand01() * *(const float*)(rec + 4);
             ext[0].f += rv;
@@ -368,7 +381,12 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
     }
 
     case 0x3C: {
-        // child group created at load (rec+8 holds the EffectGroup pointer)
+        // Child group created at load (rec+8 holds the EffectGroup pointer).
+        // AltanaView FUN_0040e650 copies the particle state to child+0xa0 and
+        // then calls FUN_0040e600(child, dt) to run the child's spawn batch.
+        // Only the state copy is performed here; the "更新を実行"
+        // (FUN_0040e600) half is explicitly deferred to Task 6, where
+        // GroupUpdate implements child-group updates and lifecycle.
         if (RecHasField(rec, len, 8, 4)) {
             EffectGroup* child = *(EffectGroup**)(rec + 8);
             if (child) CopyParticleStateToGroup(child, p);
@@ -379,16 +397,17 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
     case 0x44:
     case 0x53:
     case 0x6A: {
+        // Validate the channel first: the child pointer is stored in ext[ch+0]
+        // and must not be created when the channel does not fit the record.
+        if (!ChanOk(stride, ch, 1)) break;
         BYTE* childChunkPtr = RecHasField(rec, len, 8, 4) ? *(BYTE**)(rec + 8) : NULL;
         EffectGroup* child = childChunkPtr ? CreateChildGroupFromChunk(g, childChunkPtr) : NULL;
-        if (ChanOk(stride, ch, 1))
-            ext[0].p = child;
+        ext[0].p = child;
         if (child) {
-            child->dying = g->dying;
             if (type == 0x44)
-                CopyParticleStateToGroup(child, p);
+                CopyParticleStateToGroup(child, p);   // full state block copy
             else
-                SyncChildTransform(child, g->transform);
+                SyncChildTransform(child, g->transform); // transform init only
         }
         break;
     }
@@ -403,10 +422,15 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
         BYTE* tbl = RecHasField(rec, len, 8, 4) ? *(BYTE**)(rec + 8) : NULL;
         if (!tbl) tbl = (BYTE*)g->pointTable;
         if (!tbl) break;
+        // Clamp reads against the point-table chunk size (DAT chunk header
+        // bits 7..25 hold size/16, same convention as EffectGroup chunks).
+        DWORD tblSize = (((*(const DWORD*)(tbl + 4)) >> 7) & 0x7ffff) * 16;
+        if (tblSize <= 0x20) break;
         DWORD count = *(const DWORD*)(tbl + 0x10);
+        DWORD maxCount = (tblSize - 0x20) / 0x10; // entries from +0x20, 16-byte stride
+        if (count > maxCount) count = maxCount;
         if (count == 0) break;
         DWORD idx = ((DWORD)g->spawnCounter) % count;
-        // point entries start at chunk+0x20 with a 16-byte stride
         const float* pt = (const float*)(tbl + (idx + 2) * 0x10);
         pos[0] += pt[0];
         pos[1] += pt[1];
@@ -415,8 +439,9 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
     }
 
     case 0x55: {
-        // AltanaView reads RGBA bytes at rec+0x20..0x23 (design §5.5 lists
-        // rec+0x21..0x23; the 4th channel is at +0x20) and rec+4/+8/+12 floats
+        // AltanaView FUN_0040e650 reads the 4 RGBA bytes at rec+0x20..0x23
+        // into P_DW_TEXCOLOR[0..3] (design §5.5 lists rec+0x21..0x23; the
+        // first channel is at +0x20) and TEXPARAM[0..2] from rec+4/+8/+12.
         float* tc = PF(p, P_DW_TEXCOLOR);
         float* tp = PF(p, P_DW_TEXPARAM);
         if (RecHasField(rec, len, 0x20, 4)) {
@@ -478,6 +503,13 @@ void SpawnParticle(EffectGroup* g)
     memcpy(&w[P_DW_MATRIX], g->transform, 16 * sizeof(float));
     w[P_DW_GROUP].p     = g;
     w[P_DW_GROUPID].u   = g->id;
+    // Legacy spawn parity: the pre-Task-3 runtime initialized pos from the
+    // type1 anchor (rec+0x14..0x1C, stored in g->anchor) before processing
+    // list2. All list2 position offsets (0x06/0x07/0x1F/0x4F/0x67) and the
+    // anchor-relative 0x08/0x41 direction are computed from this base.
+    w[P_DW_POS].f       = g->anchor[0];
+    w[P_DW_POS + 1].f   = g->anchor[1];
+    w[P_DW_POS + 2].f   = g->anchor[2];
 
     bool has07 = List2HasType(g, 0x07);
     float legacySpeed = has07 ? LegacySpawnSpeed(g) : 0.0f;
