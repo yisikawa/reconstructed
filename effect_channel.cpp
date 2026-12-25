@@ -1,0 +1,55 @@
+#include "effect_channel.h"
+
+// Keyframe table is a sequence of (time, value) float pairs terminated by
+// time == 1.0f. The cursor stores the current interval; it advances until
+// the next key time is beyond newRatio, then newRatio is interpolated inside
+// the current interval and scaled by factor.
+float EvalKeyframe(ChanWord* cursor, float oldRatio, float newRatio, float factor)
+{
+    (void)oldRatio;
+    if (!cursor || !cursor->p) return 0.0f;
+
+    if (newRatio < 0.0f) newRatio = 0.0f;
+    if (newRatio > 1.0f) newRatio = 1.0f;
+
+    const float* p = (const float*)cursor->p;
+    while (p[2] <= newRatio && p[2] != 1.0f) p += 2;
+    cursor->p = p;
+
+    float denom = p[2] - p[0];
+    if (denom == 0.0f) return p[3] * factor;
+    return (p[1] + (newRatio - p[0]) * (p[3] - p[1]) / denom) * factor;
+}
+
+static float Clamp01(float v)
+{
+    if (v < 0.0f) return 0.0f;
+    if (v > 1.0f) return 1.0f;
+    return v;
+}
+
+static DWORD PackComponent(float v)
+{
+    return (DWORD)(Clamp01(v) * 255.0f + 0.5f);
+}
+
+DWORD PackColorRGBA(float r, float g, float b, float a)
+{
+    return (PackComponent(a) << 24) |
+           (PackComponent(r) << 16) |
+           (PackComponent(g) << 8)  |
+            PackComponent(b);
+}
+
+static DWORD MulComponent(DWORD a, DWORD b)
+{
+    return (a * b + 127) / 255;
+}
+
+DWORD MulColor255(DWORD color, DWORD mul)
+{
+    return (MulComponent((color >> 24) & 0xff, (mul >> 24) & 0xff) << 24) |
+           (MulComponent((color >> 16) & 0xff, (mul >> 16) & 0xff) << 16) |
+           (MulComponent((color >> 8)  & 0xff, (mul >> 8)  & 0xff) << 8)  |
+            MulComponent(color & 0xff, mul & 0xff);
+}

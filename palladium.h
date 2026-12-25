@@ -203,6 +203,30 @@ struct EffectCategory
 #define MAX_SCHEDULES 64
 
 // -----------------------------------------------------------------------------
+// Channel effect engine helpers (record / particle layout)
+// -----------------------------------------------------------------------------
+union ChanWord { DWORD u; float f; const void* p; };
+
+#define PARTICLE_BASE_BYTES 0x108
+#define P_DW_MATRIX   0x10
+#define P_DW_POS      0x20
+#define P_DW_ROT      0x23
+#define P_DW_SCALE    0x26
+#define P_DW_COLOR    0x29
+#define P_DW_UV       0x2D
+#define P_DW_TEXCOLOR 0x33
+#define P_DW_TEXPARAM 0x37
+#define P_DW_AGE      0x3B
+#define P_DW_RATIO    0x3C
+#define P_DW_GROUP    0x40
+#define P_DW_GROUPID  0x41
+
+inline int RecType(const BYTE* rec) { return rec[0]; }
+inline int RecLen(const BYTE* rec)  { return (rec[1] & 0x1f) * 4; }
+inline int RecChannel(const BYTE* rec) { return (int)(*(const DWORD*)rec >> 13); }
+inline ChanWord* ParticleExt(BYTE* particle, int ch) { return ((ChanWord*)particle) + 0x42 + ch; }
+
+// -----------------------------------------------------------------------------
 // Shared globals (definitions live in their owning .cpp)
 // -----------------------------------------------------------------------------
 extern char g_ffxiDir[512];
