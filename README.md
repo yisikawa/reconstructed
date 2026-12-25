@@ -22,9 +22,10 @@
 | `ffxi_file.cpp` | FFXI データアクセス (`FFXIFile`。`effect_renew.txt` の相対パスを `LoadDirect` で直接開き、`g_ffxiDir + path` の DAT を読み込む) |
 | `d3d_gfx.cpp` | Direct3D 9 初期化・テクスチャキャッシュ・フレーム描画 |
 | `sound.cpp` | サウンド (`WaveBuffer` / ADPCM / DirectSound / `.spw` 読み込み) |
-| `effect_elements.cpp` | エレメント描画 (`EffectElementA/B/C`) |
+| `effect_elements.cpp` | エレメント描画 (`EffectElementA/B/C`、kind `ring` 用 `EffectElementRing`、`DrawWithParams`・2パス上書き描画) |
+| `effect_channel.h` / `effect_channel.cpp` | チャンネルエンジン共通ヘルパ (`RecLen` / `RecChannel` 等のレコードヘルパ、`RemapPayloadOffset` / `AdvanceRecord`、キーフレーム補間 `EvalKeyframe`、色乗算・2パス色/UV 計算、タイムライン走査ヘルパ) |
 | `effect_data.cpp` | エフェクトデータ解析・グループ生成・スケジュール |
-| `effect_runtime.cpp` | パーティクル更新・描画・タイムライン処理 |
+| `effect_runtime.cpp` | パーティクル生成/更新 (`SpawnParticle` / `ParticleFrameUpdate`)・グループ更新・子グループ管理・タイムライン処理・2パス描画 |
 | `panel.cpp` | エフェクトパネル UI |
 | `Palladium.rc` | アイコンリソース (`main` = `main3.ico`, old_src から流用) |
 | `main3.ico` | アイコン |
@@ -62,7 +63,7 @@ set INCLUDE=%DXSDK_DIR%Include;%INCLUDE%
 set LIB=%DXSDK_DIR%Lib\x86;%LIB%
 rc /nologo /fo Palladium.res Palladium.rc
 cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
-   palladium_main.cpp palladium_util.cpp ffxi_file.cpp d3d_gfx.cpp sound.cpp effect_elements.cpp effect_data.cpp effect_runtime.cpp panel.cpp Palladium.res /link /SUBSYSTEM:WINDOWS /OUT:palladium.exe
+   palladium_main.cpp palladium_util.cpp ffxi_file.cpp d3d_gfx.cpp sound.cpp effect_elements.cpp effect_data.cpp effect_runtime.cpp effect_channel.cpp panel.cpp Palladium.res /link /SUBSYSTEM:WINDOWS /OUT:palladium.exe
 ```
 
 - `/source-charset:utf-8 /execution-charset:.932` は、UTF-8 で書かれた日本語 UI 文字列を
@@ -111,6 +112,21 @@ cl /nologo /EHsc /MT /O2 /source-charset:utf-8 /execution-charset:.932 ^
 - **状態の保存**: パネルの表示状態や選択行は保存しません。起動時は毎回パネルを表示し、
   行 0 のエフェクトから開始します。
   自動検証は `tools\verify_panel.ps1` で実行できます。
+
+## エフェクトエンジン（AltanaView 相当チャンネルエンジン）
+
+エフェクト処理は、AltanaView と同じく type 5 グループを汎用のチャンネルプログラムとして解釈するエンジンに置き換わっています。
+DAT バッファを直接書き換えず、グループチャンクの `chunk+0x90..end` を所有コピー（`payloadCopy`）して list1〜list4 の参照
+（エレメント・キーフレーム・点テーブル `s1pt`・上書きテクスチャ `kori`・子グループ）をコピー側で解決し、
+list2 の記録をパーティクル生成時の初期化（`SpawnParticle`）、list3 の記録を毎フレームのチャンネル更新（`ParticleFrameUpdate`）として実行します。
+グループは時間ベースでパーティクルをスポーンし、list2 `0x44`/`0x53`/`0x6A`・list4 `0x01` で生成する子グループを親が所有して再帰更新します
+（例: シェルの `mah3 → mah2`）。タイムライン（type 7）は `0x02`/`0x03` のグループ・サブスケジュール生成に加え、音イベント、
+`0x3D`/`0x69` のスキップ、`0x3F`/`0x3B`/`0x57` のサブスケジュール生成、`0x05`（スタンドアロンでは world アクション未対応として読み飛ばし）を処理し、
+描画は `DrawWithParams` によるパーティクル単位の行列・色・UV を渡した描画と、`groupFlags bit 0x01000000` + list2 `0x55` テクスチャによる
+2 パス上書き描画（`kori`）を行います。AltanaView が個別処理しない記録型は読み飛ばして初回のみログに残します
+（例: Shell の `yur0:[2] type1D` / `yur0:[3] type0D`、`sf00:[2] type01 kind57`）。
+チャンク解決は現在 DAT → 共有 DAT（`ROM\0\0.DAT`）のフォールバックをサポートし、単体テストは `tests\build_tests.bat`
+（`tests/engine_tests.cpp`）で実行できます。
 
 ## Direct3D 9 への移植点
 
