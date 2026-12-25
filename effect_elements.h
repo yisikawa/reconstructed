@@ -5,10 +5,23 @@
 class EffectElement
 {
 public:
-    EffectElement() : m_color(0x80808080), m_uvU(0.0f), m_uvV(0.0f), m_child(NULL), m_sourceFile(NULL) {}
+    EffectElement() : m_color(0xFFFFFFFF), m_uvU(0.0f), m_uvV(0.0f), m_child(NULL), m_sourceFile(NULL) {}
     virtual ~EffectElement() {}
     virtual BOOL Setup(BYTE* chunk) = 0;
-    virtual BOOL Draw(float t) = 0;
+    // Draw with per-particle parameters (design §5.8):
+    //   world      : particle world matrix (NULL keeps the current transform)
+    //   t          : particle lifetime ratio 0..1 (ElementB LOD / ElementC lerp)
+    //   colorMul   : ARGB multiplier applied to every vertex color (MulColor255)
+    //   uvOffU/V   : UV offset added to every vertex
+    //   overrideTex: when non-NULL, bound instead of the element's own textures
+    virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
+                                float uvOffU, float uvOffV,
+                                IDirect3DTexture9* overrideTex) = 0;
+    // Legacy entry point: draws with the element's own color / UV / textures.
+    virtual BOOL Draw(float t)
+    {
+        return DrawWithParams(NULL, t, m_color, m_uvU, m_uvV, NULL);
+    }
     virtual BOOL ReleaseChild() { return TRUE; }
 
     void SwapRedBlue(DWORD c);
@@ -39,7 +52,9 @@ public:
         if (m_pVB) { m_pVB->Release(); m_pVB = NULL; }
     }
     virtual BOOL Setup(BYTE* chunk);
-    virtual BOOL Draw(float t);
+    virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
+                                float uvOffU, float uvOffV,
+                                IDirect3DTexture9* overrideTex);
     virtual BOOL ReleaseChild();
 
     DWORD m_field28;       // +0x28
@@ -58,7 +73,9 @@ class EffectElementB : public EffectElement
 public:
     EffectElementB() : m_chunk(NULL), m_w28(0), m_numLod(0), m_w2c(0), m_w2e(0), m_pTex(NULL) {}
     virtual BOOL Setup(BYTE* chunk);
-    virtual BOOL Draw(float t);
+    virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
+                                float uvOffU, float uvOffV,
+                                IDirect3DTexture9* overrideTex);
 
     BYTE* m_chunk;     // +0x4c
     WORD  m_w28;       // +0x28
@@ -76,7 +93,9 @@ public:
                        m_colors(NULL), m_indices(NULL), m_uvs(NULL), m_triCount(0),
                        m_posA(NULL), m_posB(NULL), m_pTex(NULL) {}
     virtual BOOL Setup(BYTE* chunk);
-    virtual BOOL Draw(float t);
+    virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
+                                float uvOffU, float uvOffV,
+                                IDirect3DTexture9* overrideTex);
     virtual BOOL ReleaseChild() { return TRUE; }
 
     BYTE*  m_chunk;     // +0x24

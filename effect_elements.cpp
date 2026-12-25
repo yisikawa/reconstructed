@@ -1,5 +1,6 @@
 #include "palladium.h"
 #include "effect_elements.h"
+#include "effect_channel.h"
 
 void EffectElement::SwapRedBlue(DWORD c)
 {
@@ -54,29 +55,34 @@ BOOL EffectElementA::ReleaseChild()
     return TRUE;
 }
 
-BOOL EffectElementA::Draw(float t)
+BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
+                                    float uvOffU, float uvOffV,
+                                    IDirect3DTexture9* overrideTex)
 {
     (void)t;
-    if (!m_vertices) return FALSE;
+    if (!g_pD3DDevice || !m_vertices) return FALSE;
+    int count = m_vertexCount;
+    if (count <= 0) return TRUE;
+
+    if (world) g_pD3DDevice->SetTransform(D3DTS_WORLD, world);
 
     g_pD3DDevice->SetFVF(D3DFVF_TEXVERTEX);
-    int count = m_vertexCount;
     D3DTEXVERTEX* temp = new D3DTEXVERTEX[count + 0x32];
     CopyMemory(temp, m_vertices, count * sizeof(D3DTEXVERTEX));
 
-    if (m_color != 0x80808080) {
-        for (int i = 0; i < count; i++) {
-            temp[i].color = MulColorARGB(temp[i].color, m_color);
-            temp[i].tu += m_uvU;
-            temp[i].tv += m_uvV;
-        }
+    // Per-particle color / UV (design §5.8). MulColor255 with 0xFFFFFFFF is
+    // the identity, so the legacy Draw() path is unchanged.
+    for (int i = 0; i < count; i++) {
+        temp[i].color = MulColor255(temp[i].color, colorMul);
+        temp[i].tu += uvOffU;
+        temp[i].tv += uvOffV;
     }
 
     int v = 0;
     int drawnGroups = 0;
     if (m_numTex > 0) {
         for (int i = 0; i < m_numTex && i < 8; i++) {
-            g_pD3DDevice->SetTexture(0, m_textures[i]);
+            g_pD3DDevice->SetTexture(0, overrideTex ? overrideTex : m_textures[i]);
             int cnt = m_counts[i];
             g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, cnt, temp + v * 3, 0x24);
             v += 1 + cnt;
@@ -84,11 +90,11 @@ BOOL EffectElementA::Draw(float t)
         }
     }
     if (m_numGroups != 0) {
-        g_pD3DDevice->SetTexture(0, NULL);
+        g_pD3DDevice->SetTexture(0, overrideTex);
     }
     for (int k = 0; k < m_numGroups; k++) {
         int ci = drawnGroups + k;
-        if (ci >= 4 || ci >= 4) break;
+        if (ci >= 4) break;
         int cnt = m_counts[ci];
         g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, cnt, temp + v * 3, 0x24);
         v += 1 + cnt;
@@ -108,11 +114,15 @@ BOOL EffectElementB::Setup(BYTE* chunk)
     return TRUE;
 }
 
-BOOL EffectElementB::Draw(float t)
+BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
+                                    float uvOffU, float uvOffV,
+                                    IDirect3DTexture9* overrideTex)
 {
-    if (!m_chunk) return FALSE;
+    if (!g_pD3DDevice || !m_chunk) return FALSE;
 
-    g_pD3DDevice->SetTexture(0, m_pTex);
+    if (world) g_pD3DDevice->SetTransform(D3DTS_WORLD, world);
+
+    g_pD3DDevice->SetTexture(0, overrideTex ? overrideTex : m_pTex);
     g_pD3DDevice->SetFVF(FVF_SIMPLE);
 
     BYTE* block = m_chunk + 0x28;
@@ -126,14 +136,15 @@ BOOL EffectElementB::Draw(float t)
             if (lodCount <= sel) return TRUE;
         }
         int count = (int)*(short*)(block + 2);
+        if (count <= 0) return TRUE;
         int numVerts = count * 6;
         BYTE* raw = new BYTE[count * 0x90];
         CopyMemory(raw, block + 4, count * 0x90);
         SimpleVertex* v = (SimpleVertex*)raw;
         for (int i = 0; i < numVerts; i++) {
-            v[i].color = MulColorARGB(v[i].color, m_color);
-            v[i].u += m_uvU;
-            v[i].v += m_uvV;
+            v[i].color = MulColor255(v[i].color, colorMul);
+            v[i].u += uvOffU;
+            v[i].v += uvOffV;
         }
         g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, count * 2, raw, sizeof(SimpleVertex));
         delete[] raw;
@@ -166,14 +177,19 @@ BOOL EffectElementC::Setup(BYTE* chunk)
     return TRUE;
 }
 
-BOOL EffectElementC::Draw(float t)
+BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
+                                    float uvOffU, float uvOffV,
+                                    IDirect3DTexture9* overrideTex)
 {
-    if (!m_chunk) return FALSE;
+    if (!g_pD3DDevice || !m_chunk) return FALSE;
 
-    g_pD3DDevice->SetTexture(0, m_pTex);
+    if (world) g_pD3DDevice->SetTransform(D3DTS_WORLD, world);
+
+    g_pD3DDevice->SetTexture(0, overrideTex ? overrideTex : m_pTex);
     g_pD3DDevice->SetFVF(FVF_SIMPLE);
 
     int numVerts = (int)m_triCount * 3;
+    if (numVerts <= 0) return TRUE;
     SimpleVertex* buf = new SimpleVertex[numVerts];
     ZeroMemory(buf, sizeof(SimpleVertex) * numVerts);
 
@@ -197,9 +213,9 @@ BOOL EffectElementC::Draw(float t)
         buf[i].x = a[0] + (b[0] - a[0]) * t;
         buf[i].y = a[1] + (b[1] - a[1]) * t;
         buf[i].z = a[2] + (b[2] - a[2]) * t;
-        buf[i].u = m_uvs[i * 2 + 0] + m_uvU;
-        buf[i].v = m_uvs[i * 2 + 1] + m_uvV;
-        buf[i].color = MulColorARGB(m_colors[i], m_color);
+        buf[i].u = m_uvs[i * 2 + 0] + uvOffU;
+        buf[i].v = m_uvs[i * 2 + 1] + uvOffV;
+        buf[i].color = MulColor255(m_colors[i], colorMul);
     }
 #undef IN_FILE_RANGE
     g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (int)m_triCount, buf, sizeof(SimpleVertex));
