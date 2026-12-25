@@ -593,9 +593,11 @@ static EffectGroup* FindChildGroup(EffectGroup* g, const void* ptr)
     return NULL;
 }
 
+// fdt is the frame delta (effective dt * 60), matching AltanaView
+// FUN_0040f4b0's fVar5 = param_3 * 60.0f used by the integration records.
 static void ApplyUpdateRecord(EffectGroup* g, BYTE* p, int stride,
                               const BYTE* rec, int len,
-                              float oldRatio, float newRatio, float dt)
+                              float oldRatio, float newRatio, float fdt)
 {
     int type = RecType(rec);
     int ch = RecChannel(rec);
@@ -605,9 +607,9 @@ static void ApplyUpdateRecord(EffectGroup* g, BYTE* p, int stride,
         if (!ChanOk(stride, ch, 3)) return;
         ChanWord* ext = ParticleExt(p, ch);
         float* dst = PF(p, type + 0x1e);
-        dst[0] += ext[0].f * dt;
-        dst[1] += ext[1].f * dt;
-        dst[2] += ext[2].f * dt;
+        dst[0] += ext[0].f * fdt;
+        dst[1] += ext[1].f * fdt;
+        dst[2] += ext[2].f * fdt;
         return;
     }
 
@@ -616,7 +618,7 @@ static void ApplyUpdateRecord(EffectGroup* g, BYTE* p, int stride,
         if (!ChanOk(stride, ch, 3)) return;
         ChanWord* ext = ParticleExt(p, ch);
         for (int i = 0; i < 3; i++)
-            ext[i].f += FieldF(rec, len, 4 + i * 4, 0.0f) * dt;
+            ext[i].f += FieldF(rec, len, 4 + i * 4, 0.0f) * fdt;
         return;
     }
 
@@ -638,16 +640,16 @@ static void ApplyUpdateRecord(EffectGroup* g, BYTE* p, int stride,
         return;
     }
 
-    // 0x27 / 0x28 UV offset U/V += rec+4 * dt (field = type + 6)
+    // 0x27 / 0x28 UV offset U/V += rec+4 * fdt (field = type + 6)
     if (type == 0x27 || type == 0x28) {
-        PF(p, type + 6)[0] += FieldF(rec, len, 4, 0.0f) * dt;
+        PF(p, type + 6)[0] += FieldF(rec, len, 4, 0.0f) * fdt;
         return;
     }
 
     // 0x2C exponential scale of the channel vector by rec+4^(dt*60)
     if (type == 0x2C) {
         if (!ChanOk(stride, ch, 3)) return;
-        float factor = powf(FieldF(rec, len, 4, 1.0f), dt * 60.0f);
+        float factor = powf(FieldF(rec, len, 4, 1.0f), fdt);
         ChanWord* ext = ParticleExt(p, ch);
         ext[0].f *= factor;
         ext[1].f *= factor;
@@ -683,22 +685,34 @@ void ParticleFrameUpdate(EffectGroup* g, BYTE* p, float dt)
     if (!g || !p) return;
     int stride = ParticleStrideOf(g);
 
-    // Lifetime ratio: old ratio is the previous frame's stored value (used by
-    // EvalKeyframe); new ratio is clamped to 0..1. A non-positive lifetime
-    // cannot be divided, so the particle is treated as fully aged.
+    // Lifetime ratio and effective dt follow AltanaView FUN_0040f4b0:
+    // - newAge < lifetime: ratio = newAge / lifetime, full dt integrated.
+    // - newAge crosses lifetime: ratio = 1.0, integration dt is clamped to
+    //   the remaining lifetime (lifetime - oldAge).
+    // - already at/over lifetime at entry: ratio = 1.0, effective dt = 0
+    //   (no further list3 integration).
+    // - lifetimeSec <= 0: ratio = 0.0 (zero-lifetime branch); age still
+    //   advances and the full dt is integrated, matching AltanaView.
     float lifetime = g->lifetimeSec;
+    float oldAge = PF(p, P_DW_AGE)[0];
     float oldRatio = PF(p, P_DW_RATIO)[0];
-    float age = PF(p, P_DW_AGE)[0] + dt;
+    float age = oldAge + dt;
     float newRatio;
-    if (lifetime > 0.0f) {
-        newRatio = age / lifetime;
+    float effDt = dt;
+    if (lifetime <= 0.0f || age < lifetime) {
+        newRatio = (lifetime > 0.0f) ? age / lifetime : 0.0f;
         if (newRatio < 0.0f) newRatio = 0.0f;
         if (newRatio > 1.0f) newRatio = 1.0f;
     } else {
         newRatio = 1.0f;
+        effDt = (lifetime > oldAge) ? (lifetime - oldAge) : 0.0f;
     }
     PF(p, P_DW_AGE)[0] = age;
     PF(p, P_DW_RATIO)[0] = newRatio;
+
+    // AltanaView FUN_0040f4b0 computes fVar5 = param_3 * 60.0f and uses it
+    // for the list3 integration records (0x02/03/05/06/08/09/27/28/2C).
+    float fdt = effDt * 60.0f;
 
     const BYTE* start = NULL;
     const BYTE* end = NULL;
@@ -707,7 +721,7 @@ void ParticleFrameUpdate(EffectGroup* g, BYTE* p, float dt)
         while (rec + 4 <= end && RecType(rec) != 0) {
             int len = RecLen(rec);
             if (len <= 0 || rec + len > end) break;
-            ApplyUpdateRecord(g, p, stride, rec, len, oldRatio, newRatio, dt);
+            ApplyUpdateRecord(g, p, stride, rec, len, oldRatio, newRatio, fdt);
             const BYTE* next = rec;
             if (!AdvanceRecord(&next, start, end)) break;
             rec = next;

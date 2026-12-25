@@ -883,8 +883,9 @@ static void InitUpdateGroup(EffectGroup& g, BYTE* payload, int payloadSize,
     for (int i = 0; i < 4; i++) g.transform[i * 5] = 1.0f;
 }
 
-// 0x02/0x05/0x08 add channel vector * dt to pos/rot/scale; the matrix is
-// rebuilt from the resulting pos/rot/scale.
+// 0x02/0x05/0x08 add channel vector * (dt*60) (AltanaView frame delta) to
+// pos/rot/scale; with dt=1/60 the channel is applied once per call. The
+// matrix is rebuilt from the resulting pos/rot/scale.
 static bool TestUpdateList3Vector()
 {
     BYTE payload[16];
@@ -914,7 +915,7 @@ static bool TestUpdateList3Vector()
     ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
 
     bool pass = true;
-    const float inc = 1.5f / 60.0f;
+    const float inc = 1.5f; // 1.5 * (1/60 * 60)
     if (!Approx(w[P_DW_POS].f, inc)) pass = false;
     if (!Approx(w[P_DW_POS + 1].f, 0.0f)) pass = false;
     if (!Approx(w[P_DW_ROT].f, inc)) pass = false;
@@ -969,8 +970,8 @@ static bool TestUpdateKeyframeField()
     return pass;
 }
 
-// 0x27/0x28 add rec+4*dt to P_DW_UV U/V; 0x2C scales the channel vector by
-// recValue^(dt*60).
+// 0x27/0x28 add rec+4*(dt*60) to P_DW_UV U/V (with dt=1/60 the record value
+// is applied once); 0x2C scales the channel vector by recValue^(dt*60).
 static bool TestUpdateUvExp()
 {
     BYTE payload[28];
@@ -1000,8 +1001,8 @@ static bool TestUpdateUvExp()
     ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
 
     bool pass = true;
-    if (!Approx(w[P_DW_UV].f, 0.5f / 60.0f)) pass = false;
-    if (!Approx(w[P_DW_UV + 1].f, 0.25f / 60.0f)) pass = false;
+    if (!Approx(w[P_DW_UV].f, 0.5f)) pass = false;
+    if (!Approx(w[P_DW_UV + 1].f, 0.25f)) pass = false;
     // dt*60 = 1 -> factor 2^1 = 2
     if (!Approx(ext[0].f, 6.0f)) pass = false;
     if (!Approx(ext[1].f, 8.0f)) pass = false;
@@ -1011,8 +1012,8 @@ static bool TestUpdateUvExp()
     return pass;
 }
 
-// age += dt; ratio = clamp(age / lifetimeSec, 0, 1); lifetimeSec <= 0 must
-// not divide by zero.
+// age += dt; ratio = clamp(age / lifetimeSec, 0, 1); lifetimeSec <= 0 yields
+// ratio 0.0 (AltanaView branch) without dividing by zero.
 static bool TestUpdateLifetime()
 {
     BYTE payload[4];
@@ -1044,12 +1045,75 @@ static bool TestUpdateLifetime()
     w[P_DW_RATIO].f = 0.0f;
     ParticleFrameUpdate(&g, particles, 0.1f);
     if (!Approx(w[P_DW_AGE].f, 0.1f)) pass = false;
-    if (!Approx(w[P_DW_RATIO].f, 1.0f)) pass = false;
+    if (!Approx(w[P_DW_RATIO].f, 0.0f)) pass = false;
     delete[] particles;
     return pass;
 }
 
-// 0x03/0x06/0x09 add rec+4/+8/+12 * dt to the channel vector.
+// On the frame where age crosses lifetime, integration dt is clamped to the
+// remaining lifetime (lifetime - oldAge); once already at/over lifetime at
+// entry, list3 integration is skipped (effective dt = 0) while age still
+// advances.
+static bool TestUpdateExpiryDt()
+{
+    BYTE payload[24];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x02, 2, 4);   // pos += ext[2] * fdt
+    MakeList2Rec(payload + 4, 0x03, 4, 16); // channel[4] += rec * fdt
+    *(float*)(payload + 8) = 60.0f;
+    *(float*)(payload + 12) = 0.0f;
+    *(float*)(payload + 16) = 0.0f;
+    // terminator at +20
+
+    const int stride = PARTICLE_BASE_BYTES + 0x40;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    InitUpdateGroup(g, payload, sizeof(payload), 0x40, particles, stride);
+    g.lifetimeSec = 1.0f;
+
+    ChanWord* w = (ChanWord*)particles;
+    ChanWord* ext2 = ParticleExt(particles, 2);
+    ext2[0].f = 1.0f;
+    ext2[1].f = 0.0f;
+    ext2[2].f = 0.0f;
+    ChanWord* ext4 = ParticleExt(particles, 4);
+    w[P_DW_AGE].f = 0.9f;
+    w[P_DW_RATIO].f = 0.9f;
+
+    // crossing frame: oldAge 0.9, age 1.1, remaining dt = 0.1 -> fdt = 6
+    ParticleFrameUpdate(&g, particles, 0.2f);
+    bool pass = true;
+    if (!Approx(w[P_DW_AGE].f, 1.1f)) pass = false;
+    if (!Approx(w[P_DW_RATIO].f, 1.0f)) pass = false;
+    if (!Approx(w[P_DW_POS].f, 6.0f)) pass = false;
+    if (!Approx(ext4[0].f, 360.0f)) pass = false;
+
+    // already expired at entry (age == lifetime): no integration
+    w[P_DW_POS].f = 0.0f;
+    w[P_DW_AGE].f = 1.0f;
+    w[P_DW_RATIO].f = 1.0f;
+    ext4[0].f = 0.0f;
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+    if (!Approx(w[P_DW_AGE].f, 1.0f + 1.0f / 60.0f)) pass = false;
+    if (!Approx(w[P_DW_RATIO].f, 1.0f)) pass = false;
+    if (!Approx(w[P_DW_POS].f, 0.0f)) pass = false;
+    if (!Approx(ext4[0].f, 0.0f)) pass = false;
+
+    // already expired at entry (age > lifetime): still no integration
+    w[P_DW_AGE].f = 1.5f;
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+    if (!Approx(w[P_DW_AGE].f, 1.5f + 1.0f / 60.0f)) pass = false;
+    if (!Approx(w[P_DW_RATIO].f, 1.0f)) pass = false;
+    if (!Approx(w[P_DW_POS].f, 0.0f)) pass = false;
+    if (!Approx(ext4[0].f, 0.0f)) pass = false;
+    delete[] particles;
+    return pass;
+}
+
+// 0x03/0x06/0x09 add rec+4/+8/+12 * (dt*60) to the channel vector (with
+// dt=1/60 the record values are applied once).
 static bool TestUpdateList3Accel()
 {
     BYTE payload[52];
@@ -1082,9 +1146,9 @@ static bool TestUpdateList3Accel()
     const int chans[3] = {0, 4, 8};
     for (int c = 0; c < 3; c++) {
         ChanWord* ext = ParticleExt(particles, chans[c]);
-        if (!Approx(ext[0].f, 1.0f)) pass = false;
-        if (!Approx(ext[1].f, 2.0f)) pass = false;
-        if (!Approx(ext[2].f, -1.0f)) pass = false;
+        if (!Approx(ext[0].f, 60.0f)) pass = false;
+        if (!Approx(ext[1].f, 120.0f)) pass = false;
+        if (!Approx(ext[2].f, -60.0f)) pass = false;
     }
     ChanWord* w = (ChanWord*)particles;
     if (!Approx(w[P_DW_POS].f, 0.0f)) pass = false; // accel does not move pos directly
@@ -1246,6 +1310,7 @@ int main()
     RunTest("test_update_keyframe_field", TestUpdateKeyframeField);
     RunTest("test_update_uv_exp", TestUpdateUvExp);
     RunTest("test_update_lifetime", TestUpdateLifetime);
+    RunTest("test_update_expiry_dt", TestUpdateExpiryDt);
     RunTest("test_update_list3_accel", TestUpdateList3Accel);
     RunTest("test_update_texparam_keyframe", TestUpdateTexParamKeyframe);
     RunTest("test_update_child_links", TestUpdateChildLinks);
