@@ -1,4 +1,5 @@
 #include "effect_channel.h"
+#include <math.h>
 
 // Keyframe table is a sequence of (time, value) float pairs terminated by
 // time == 1.0f. The cursor stores the current interval; it advances until
@@ -52,6 +53,40 @@ DWORD MulColor255(DWORD color, DWORD mul)
            (MulComponent((color >> 16) & 0xff, (mul >> 16) & 0xff) << 16) |
            (MulComponent((color >> 8)  & 0xff, (mul >> 8)  & 0xff) << 8)  |
             MulComponent(color & 0xff, mul & 0xff);
+}
+
+DWORD PackOverrideColorRGBA(const float texColor[4], float particleAlpha)
+{
+    if (!texColor) return 0;
+    float a = 2.0f * texColor[3] * particleAlpha;
+    return (PackComponent(a) << 24) |
+           (PackComponent(texColor[0]) << 16) |
+           (PackComponent(texColor[1]) << 8)  |
+            PackComponent(texColor[2]);
+}
+
+DWORD ApplyOverrideColor(DWORD vertexColor, DWORD overrideColor)
+{
+    DWORD va = (vertexColor >> 24) & 0xff;
+    DWORD oa = (overrideColor >> 24) & 0xff;
+    DWORD prod = va * oa; // max 255*255 = 65025
+    DWORD a = (prod < 0x7f80u) ? (prod >> 7) : 0xffu;
+    return (overrideColor & 0x00ffffffu) | (a << 24);
+}
+
+void OverrideUvFromNormal(float nx, float ny, float nz, float* outU, float* outV)
+{
+    float len2 = nx * nx + ny * ny + nz * nz;
+    if (len2 > 1.1754944e-38f) {
+        float inv = 1.0f / sqrtf(len2);
+        nx *= inv;
+        ny *= inv;
+        nz *= inv;
+    } else {
+        nx = ny = nz = 0.0f;
+    }
+    if (outU) *outU = 2.0f * nx * nz + 0.5f;
+    if (outV) *outV = 2.0f * ny * nz + 0.5f;
 }
 
 BYTE* RemapPayloadOffset(BYTE* payloadCopy, DWORD payloadSize, DWORD chunkOffset)

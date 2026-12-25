@@ -81,6 +81,39 @@ static bool TestColor()
     return true;
 }
 
+static bool TestOverrideColorHelpers()
+{
+    // Pass-2 colour: RGB from TEXCOLOR, alpha = 2 * TEXCOLOR.a * particleAlpha.
+    float tc[4] = {1.0f, 0.5f, 0.0f, 1.0f};
+    if (PackOverrideColorRGBA(tc, 0.25f) != 0x80FF8000u) return false;
+    float tcClamp[4] = {2.0f, -1.0f, 0.5f, 0.9f};
+    if (PackOverrideColorRGBA(tcClamp, 1.0f) != 0xFFFF0080u) return false;
+    if (PackOverrideColorRGBA(NULL, 1.0f) != 0u) return false;
+    float tcShell[4] = {0.502f, 0.502f, 0.502f, 0.706f}; // Shell spe0 0x55 values
+    DWORD c = PackOverrideColorRGBA(tcShell, 0.25f);
+    if (((c >> 16) & 0xff) != 128 || ((c >> 8) & 0xff) != 128 || (c & 0xff) != 128) return false;
+    if (((c >> 24) & 0xff) != 90) return false; // 2*0.706*0.25 = 0.353 -> 90
+
+    // Per-vertex alpha: RGB replaced, alpha = min(255, (va*oa)>>7).
+    if (ApplyOverrideColor(0xFF112233u, 0x80AABBCCu) != 0xFFAABBCCu) return false;
+    if (ApplyOverrideColor(0x40112233u, 0x80AABBCCu) != 0x40AABBCCu) return false;
+    if (ApplyOverrideColor(0xFF112233u, 0xFFFF0000u) != 0xFFFF0000u) return false;
+    if (ApplyOverrideColor(0x00112233u, 0x80AABBCCu) != 0x00AABBCCu) return false;
+
+    // Normal-derived UV: normalize, u = 2*nx*nz + 0.5, v = 2*ny*nz + 0.5.
+    float u = 0.0f, v = 0.0f;
+    OverrideUvFromNormal(0.0f, 0.0f, 2.0f, &u, &v);
+    if (!Approx(u, 0.5f) || !Approx(v, 0.5f)) return false;
+    OverrideUvFromNormal(0.5f, -0.5f, 1.0f, &u, &v);
+    // nx=ny=0.5/sqrt(1.5)=k, nz=1/sqrt(1.5)=2k -> u=4k^2+0.5, v=-4k^2+0.5.
+    float k = 0.5f / sqrtf(1.5f);
+    if (!Approx(u, 4.0f * k * k + 0.5f)) return false;
+    if (!Approx(v, -4.0f * k * k + 0.5f)) return false;
+    OverrideUvFromNormal(0.0f, 0.0f, 0.0f, &u, &v);
+    if (!Approx(u, 0.5f) || !Approx(v, 0.5f)) return false;
+    return true;
+}
+
 // Build a 32-byte synthetic DAT: root (type=1, next=1) + one chunk at +16.
 static BYTE* MakeSyntheticDat(DWORD chunkId, int chunkType)
 {
@@ -1716,6 +1749,7 @@ int main()
     RunTest("test_rec_helpers", TestRecHelpers);
     RunTest("test_eval_keyframe", TestEvalKeyframe);
     RunTest("test_color", TestColor);
+    RunTest("test_override_color_helpers", TestOverrideColorHelpers);
     RunTest("test_find_chunk_fallback", TestFindChunkFallback);
     RunTest("test_element_source_file", TestElementSourceFile);
     RunTest("test_remap_payload", TestRemapPayload);

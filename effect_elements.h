@@ -14,13 +14,19 @@ public:
     //   colorMul   : ARGB multiplier applied to every vertex color (MulColor255)
     //   uvOffU/V   : UV offset added to every vertex
     //   overrideTex: when non-NULL, bound instead of the element's own textures
+    //   texColor   : override-pass P_DW_TEXCOLOR (4 floats RGBA); NULL on pass 1.
+    //                When non-NULL with overrideTex, the pass color is built from
+    //                it (AltanaView FUN_0040bf00) instead of colorMul.
+    //   texParam   : override-pass P_DW_TEXPARAM (3 floats yaw/pitch/roll); NULL
+    //                on pass 1. Drives the pass-2 rotation / normal-derived UV.
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
-                                IDirect3DTexture9* overrideTex) = 0;
+                                IDirect3DTexture9* overrideTex,
+                                const float* texColor, const float* texParam) = 0;
     // Legacy entry point: draws with the element's own color / UV / textures.
     virtual BOOL Draw(float t)
     {
-        return DrawWithParams(NULL, t, m_color, m_uvU, m_uvV, NULL);
+        return DrawWithParams(NULL, t, m_color, m_uvU, m_uvV, NULL, NULL, NULL);
     }
     virtual BOOL ReleaseChild() { return TRUE; }
 
@@ -54,7 +60,8 @@ public:
     virtual BOOL Setup(BYTE* chunk);
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
-                                IDirect3DTexture9* overrideTex);
+                                IDirect3DTexture9* overrideTex,
+                                const float* texColor, const float* texParam);
     virtual BOOL ReleaseChild();
 
     DWORD m_field28;       // +0x28
@@ -75,7 +82,8 @@ public:
     virtual BOOL Setup(BYTE* chunk);
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
-                                IDirect3DTexture9* overrideTex);
+                                IDirect3DTexture9* overrideTex,
+                                const float* texColor, const float* texParam);
 
     BYTE* m_chunk;     // +0x4c
     WORD  m_w28;       // +0x28
@@ -95,7 +103,8 @@ public:
     virtual BOOL Setup(BYTE* chunk);
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
-                                IDirect3DTexture9* overrideTex);
+                                IDirect3DTexture9* overrideTex,
+                                const float* texColor, const float* texParam);
     virtual BOOL ReleaseChild() { return TRUE; }
 
     BYTE*  m_chunk;     // +0x24

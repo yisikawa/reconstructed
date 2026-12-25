@@ -1014,8 +1014,11 @@ BOOL UpdateEffectFrame(Effect* e)
 // =============================================================================
 // Draw every particle of the group with the element's DrawWithParams.
 // overrideTex NULL = element's own textures (pass 1); non-NULL = type 0x55
-// override texture bound for every draw call (pass 2).
-static void DrawGroupParticles(EffectGroup* g, int stride, IDirect3DTexture9* overrideTex)
+// override texture bound for every draw call (pass 2). On the override pass
+// the particle's P_DW_TEXCOLOR / P_DW_TEXPARAM are forwarded to the element
+// (AltanaView FUN_0040bf00).
+static void DrawGroupParticles(EffectGroup* g, int stride, IDirect3DTexture9* overrideTex,
+                                bool overridePass)
 {
     if (!g || !g->element || !g->particles) return;
     for (int i = 0; i < g->particleCount; i++) {
@@ -1030,7 +1033,18 @@ static void DrawGroupParticles(EffectGroup* g, int stride, IDirect3DTexture9* ov
         float uvV = w[P_DW_UV + 1].f;
         float t   = w[P_DW_RATIO].f;
 
-        g->element->DrawWithParams(&world, t, colorMul, uvU, uvV, overrideTex);
+        const float* texColor = NULL;
+        const float* texParam = NULL;
+        float tc[4], tp[3];
+        if (overridePass) {
+            for (int k = 0; k < 4; k++) tc[k] = w[P_DW_TEXCOLOR + k].f;
+            for (int k = 0; k < 3; k++) tp[k] = w[P_DW_TEXPARAM + k].f;
+            texColor = tc;
+            texParam = tp;
+        }
+
+        g->element->DrawWithParams(&world, t, colorMul, uvU, uvV, overrideTex,
+                                   texColor, texParam);
     }
 }
 
@@ -1101,17 +1115,18 @@ BOOL DrawEffectGroup(EffectGroup* g)
     if (gf & 0x100000) g_pD3DDevice->SetTexture(0, NULL);
 
     // Pass 1: element's own textures.
-    DrawGroupParticles(g, stride, NULL);
+    DrawGroupParticles(g, stride, NULL, false);
 
     // Pass 2 (type 0x55 texture + type1 flag 0x01000000): draw the same
     // particles again with the override texture and additive destination.
+    // AltanaView FUN_0040e460 only sets ZWRITEENABLE=0 here; ZENABLE keeps
+    // its pass-1 value.
     if ((gf & 0x01000000) && g->overrideTex) {
         g_pD3DDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
         g_pD3DDevice->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
         g_pD3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
         g_pD3DDevice->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-        g_pD3DDevice->SetRenderState(D3DRS_ZENABLE, FALSE);
-        DrawGroupParticles(g, stride, g->overrideTex);
+        DrawGroupParticles(g, stride, g->overrideTex, true);
     }
 
     ResetEffectRenderStates();

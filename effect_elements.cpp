@@ -57,14 +57,44 @@ BOOL EffectElementA::ReleaseChild()
 
 BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                     float uvOffU, float uvOffV,
-                                    IDirect3DTexture9* overrideTex)
+                                    IDirect3DTexture9* overrideTex,
+                                    const float* texColor, const float* texParam)
 {
     (void)t;
     if (!g_pD3DDevice || !m_vertices) return FALSE;
     int count = m_vertexCount;
     if (count <= 0) return TRUE;
 
-    if (world) g_pD3DDevice->SetTransform(D3DTS_WORLD, world);
+    // Second pass (AltanaView FUN_0040bf00):
+    //   color = TEXCOLOR RGB, alpha = 2 * TEXCOLOR.a * particle alpha;
+    //   matrix = world * RotationYawPitchRoll(yaw=tp[1], pitch=tp[0], roll=tp[2]);
+    //   UV = normal-derived (2*nx*nz+0.5, 2*ny*nz+0.5) from the transformed normal.
+    const bool overridePass = (overrideTex != NULL && texColor != NULL);
+    DWORD overrideColor = 0;
+    if (overridePass) {
+        float particleAlpha = (float)((colorMul >> 24) & 0xff) / 255.0f;
+        overrideColor = PackOverrideColorRGBA(texColor, particleAlpha);
+    }
+
+    D3DXMATRIX passMat;
+    const D3DXMATRIX* pPassMat = NULL;
+    if (overridePass && texParam != NULL) {
+        // AltanaView also multiplies a runtime global matrix (0x45d614) here;
+        // Palladium has no equivalent, so it is treated as identity.
+        D3DXMATRIX rot;
+        D3DXMatrixRotationYawPitchRoll(&rot, texParam[1], texParam[0], texParam[2]);
+        if (world) {
+            D3DXMATRIX wmat;
+            memcpy(&wmat, world, sizeof(D3DMATRIX));
+            D3DXMatrixMultiply(&passMat, &wmat, &rot);
+        } else {
+            passMat = rot;
+        }
+        pPassMat = &passMat;
+        g_pD3DDevice->SetTransform(D3DTS_WORLD, pPassMat);
+    } else if (world) {
+        g_pD3DDevice->SetTransform(D3DTS_WORLD, world);
+    }
 
     g_pD3DDevice->SetFVF(D3DFVF_TEXVERTEX);
     D3DTEXVERTEX* temp = new D3DTEXVERTEX[count + 0x32];
@@ -73,9 +103,23 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     // Per-particle color / UV (design §5.8). MulColor255 with 0xFFFFFFFF is
     // the identity, so the legacy Draw() path is unchanged.
     for (int i = 0; i < count; i++) {
-        temp[i].color = MulColor255(temp[i].color, colorMul);
-        temp[i].tu += uvOffU;
-        temp[i].tv += uvOffV;
+        if (overridePass) {
+            temp[i].color = ApplyOverrideColor(temp[i].color, overrideColor);
+            if (pPassMat) {
+                // Row-vector normal transform: n' = n * upper3x3(passMat).
+                float nx = temp[i].hx * pPassMat->_11 + temp[i].hy * pPassMat->_21 + temp[i].hz * pPassMat->_31;
+                float ny = temp[i].hx * pPassMat->_12 + temp[i].hy * pPassMat->_22 + temp[i].hz * pPassMat->_32;
+                float nz = temp[i].hx * pPassMat->_13 + temp[i].hy * pPassMat->_23 + temp[i].hz * pPassMat->_33;
+                OverrideUvFromNormal(nx, ny, nz, &temp[i].tu, &temp[i].tv);
+            } else {
+                temp[i].tu += uvOffU;
+                temp[i].tv += uvOffV;
+            }
+        } else {
+            temp[i].color = MulColor255(temp[i].color, colorMul);
+            temp[i].tu += uvOffU;
+            temp[i].tv += uvOffV;
+        }
     }
 
     int v = 0;
@@ -116,9 +160,20 @@ BOOL EffectElementB::Setup(BYTE* chunk)
 
 BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                     float uvOffU, float uvOffV,
-                                    IDirect3DTexture9* overrideTex)
+                                    IDirect3DTexture9* overrideTex,
+                                    const float* texColor, const float* texParam)
 {
+    // ElementB has no vertex normals; the override pass reuses the pass-2
+    // colour/alpha formula but keeps the original geometry and UVs.
+    (void)texParam;
     if (!g_pD3DDevice || !m_chunk) return FALSE;
+
+    const bool overridePass = (overrideTex != NULL && texColor != NULL);
+    DWORD overrideColor = 0;
+    if (overridePass) {
+        float particleAlpha = (float)((colorMul >> 24) & 0xff) / 255.0f;
+        overrideColor = PackOverrideColorRGBA(texColor, particleAlpha);
+    }
 
     if (world) g_pD3DDevice->SetTransform(D3DTS_WORLD, world);
 
@@ -142,7 +197,8 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
         CopyMemory(raw, block + 4, count * 0x90);
         SimpleVertex* v = (SimpleVertex*)raw;
         for (int i = 0; i < numVerts; i++) {
-            v[i].color = MulColor255(v[i].color, colorMul);
+            if (overridePass) v[i].color = ApplyOverrideColor(v[i].color, overrideColor);
+            else              v[i].color = MulColor255(v[i].color, colorMul);
             v[i].u += uvOffU;
             v[i].v += uvOffV;
         }
@@ -179,9 +235,20 @@ BOOL EffectElementC::Setup(BYTE* chunk)
 
 BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                     float uvOffU, float uvOffV,
-                                    IDirect3DTexture9* overrideTex)
+                                    IDirect3DTexture9* overrideTex,
+                                    const float* texColor, const float* texParam)
 {
+    // ElementC has no vertex normals; the override pass reuses the pass-2
+    // colour/alpha formula but keeps the original geometry and UVs.
+    (void)texParam;
     if (!g_pD3DDevice || !m_chunk) return FALSE;
+
+    const bool overridePass = (overrideTex != NULL && texColor != NULL);
+    DWORD overrideColor = 0;
+    if (overridePass) {
+        float particleAlpha = (float)((colorMul >> 24) & 0xff) / 255.0f;
+        overrideColor = PackOverrideColorRGBA(texColor, particleAlpha);
+    }
 
     if (world) g_pD3DDevice->SetTransform(D3DTS_WORLD, world);
 
@@ -215,7 +282,8 @@ BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
         buf[i].z = a[2] + (b[2] - a[2]) * t;
         buf[i].u = m_uvs[i * 2 + 0] + uvOffU;
         buf[i].v = m_uvs[i * 2 + 1] + uvOffV;
-        buf[i].color = MulColor255(m_colors[i], colorMul);
+        if (overridePass) buf[i].color = ApplyOverrideColor(m_colors[i], overrideColor);
+        else              buf[i].color = MulColor255(m_colors[i], colorMul);
     }
 #undef IN_FILE_RANGE
     g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (int)m_triCount, buf, sizeof(SimpleVertex));
