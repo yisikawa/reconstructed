@@ -313,6 +313,167 @@ static bool TestLoadGroupMalformed()
     return pass;
 }
 
+// Write a list2 record header at buf: type, channel (DWORD offset from ext
+// start) and byte length (multiple of 4, up to 124).
+static void MakeList2Rec(BYTE* buf, int type, int ch, int lenBytes)
+{
+    DWORD w = (DWORD)type | ((DWORD)(lenBytes / 4) << 8) | ((DWORD)ch << 13);
+    memcpy(buf, &w, 4);
+}
+
+static bool TestSpawnChannelInit()
+{
+    BYTE payload[32];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x02, 1, 16);
+    *(float*)(payload + 4)  = 1.0f;
+    *(float*)(payload + 8)  = 2.0f;
+    *(float*)(payload + 12) = 3.0f;
+    // terminator record at +16 is already zeroed
+
+    const int stride = PARTICLE_BASE_BYTES + 0x40;
+    BYTE* particles = new BYTE[4 * stride];
+    memset(particles, 0xAA, 4 * stride);
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.id = 0x11223344u;
+    g.list[1] = payload;
+    g.payloadCopy = payload;
+    g.payloadSize = sizeof(payload);
+    g.extraBytes = 0x40;
+    g.particleStride = stride;
+    g.particleCap = 4;
+    g.particleBytes = 4 * stride;
+    g.particles = particles;
+    for (int i = 0; i < 16; i++) g.transform[i] = (float)(i + 1);
+
+    SpawnParticle(&g);
+
+    bool pass = true;
+    if (g.particleCount != 1) pass = false;
+    BYTE* p = particles;
+    ChanWord* w = (ChanWord*)p;
+    for (int i = 0; i < 3; i++)
+        if (!Approx(w[P_DW_SCALE + i].f, 1.0f)) pass = false;
+    ChanWord* ext = ParticleExt(p, 1);
+    if (!Approx(ext[0].f, 1.0f)) pass = false;
+    if (!Approx(ext[1].f, 2.0f)) pass = false;
+    if (!Approx(ext[2].f, 3.0f)) pass = false;
+    if (w[P_DW_GROUP].p != &g) pass = false;
+    if (w[P_DW_GROUPID].u != g.id) pass = false;
+    if (g.spawnCounter != 1) pass = false;
+    for (int i = 0; i < 16; i++)
+        if (!Approx(w[P_DW_MATRIX + i].f, (float)(i + 1))) pass = false;
+    if (!Approx(w[P_DW_POS].f, 0.0f)) pass = false; // zero-initialized
+
+    delete[] particles;
+    return pass;
+}
+
+static bool TestSpawnCap()
+{
+    const int stride = PARTICLE_BASE_BYTES;
+    BYTE payload[4] = {0, 0, 0, 0}; // terminator only
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.id = 0x55667788u;
+    g.list[1] = payload;
+    g.payloadCopy = payload;
+    g.payloadSize = sizeof(payload);
+    g.particleStride = stride;
+    g.particleCap = 1;
+    g.particleBytes = stride;
+    g.particles = particles;
+
+    SpawnParticle(&g);
+    SpawnParticle(&g);
+
+    bool pass = (g.particleCount == 1 && g.spawnCounter == 1);
+    delete[] particles;
+    return pass;
+}
+
+static bool TestSpawnKeyframeBind()
+{
+    static const float kf[] = {0.0f, 0.0f, 1.0f, 1.0f};
+    const int ch = 3;
+    BYTE payload[32];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x21, ch, 16);
+    *(const void**)(payload + 8) = kf;
+    // terminator at +16
+
+    const int stride = PARTICLE_BASE_BYTES + 0x40;
+    BYTE* particles = new BYTE[2 * stride];
+    ZeroMemory(particles, 2 * stride);
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.list[1] = payload;
+    g.payloadCopy = payload;
+    g.payloadSize = sizeof(payload);
+    g.extraBytes = 0x40;
+    g.particleStride = stride;
+    g.particleCap = 2;
+    g.particleBytes = 2 * stride;
+    g.particles = particles;
+
+    SpawnParticle(&g);
+
+    bool pass = true;
+    if (g.particleCount != 1) pass = false;
+    if (ParticleExt(particles, ch + 1)->p != (const void*)kf) pass = false;
+    delete[] particles;
+    return pass;
+}
+
+static bool TestSpawn0x67()
+{
+    BYTE table[0x40];
+    ZeroMemory(table, sizeof(table));
+    *(DWORD*)(table + 0x10) = 1;     // point count
+    *(float*)(table + 0x20) = 5.0f;  // point 0 x
+    *(float*)(table + 0x24) = 0.0f;  // point 0 y
+    *(float*)(table + 0x28) = -2.0f; // point 0 z
+
+    BYTE payload[64];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x4F, 0, 16);
+    *(BYTE**)(payload + 8) = table;
+    MakeList2Rec(payload + 16, 0x67, 0, 4);
+    // terminator at +20
+
+    const int stride = PARTICLE_BASE_BYTES;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.list[1] = payload;
+    g.payloadCopy = payload;
+    g.payloadSize = sizeof(payload);
+    g.particleStride = stride;
+    g.particleCap = 1;
+    g.particleBytes = stride;
+    g.particles = particles;
+    g.pointTable = table;
+    g.lifetimeSec = 2.0f;
+
+    SpawnParticle(&g);
+
+    bool pass = (g.particleCount == 1);
+    ChanWord* w = (ChanWord*)particles;
+    if (!Approx(w[P_DW_POS].f, -5.0f * 2.0f * 60.0f)) pass = false;
+    if (!Approx(w[P_DW_POS + 1].f, 0.0f)) pass = false;
+    if (!Approx(w[P_DW_POS + 2].f, 2.0f * 2.0f * 60.0f)) pass = false;
+    delete[] particles;
+    return pass;
+}
+
 static void RunTest(const char* name, bool (*fn)())
 {
     bool ok = fn();
@@ -330,6 +491,10 @@ int main()
     RunTest("test_remap_payload", TestRemapPayload);
     RunTest("test_load_group_basic", TestLoadGroupBasic);
     RunTest("test_load_group_malformed", TestLoadGroupMalformed);
+    RunTest("test_spawn_channel_init", TestSpawnChannelInit);
+    RunTest("test_spawn_cap", TestSpawnCap);
+    RunTest("test_spawn_keyframe_bind", TestSpawnKeyframeBind);
+    RunTest("test_spawn_0x67", TestSpawn0x67);
     if (g_failures > 0) {
         printf("%d test(s) FAILED\n", g_failures);
         return 1;
