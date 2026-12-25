@@ -111,19 +111,6 @@ struct SoundElement;
 class  EffectElement;
 class  WaveBuffer;
 
-struct Particle
-{
-    int   age;          // [0] age counter
-    float pos[3];       // [1..3] position
-    float rot[3];       // [4..6] rotation (X,Y,Z)
-    float scale[3];     // [7..9] scale (default 1.0)
-    float uv[2];        // [10..11] UV offset (u,v)
-    float dpos[3];      // [12..14] per-frame position delta
-    float drot[3];      // [15..17] per-frame rotation delta
-    float dscale[3];    // [18..20] per-frame scale delta
-    float duv[2];       // [21..22] per-frame UV delta
-};
-
 struct SoundElement
 {
     BYTE*       chunk;      // +0x00 sound chunk (type 0x3d)
@@ -141,25 +128,47 @@ struct SoundElement
 
 struct EffectGroup
 {
-    BYTE*       chunk;          // +0x0000 type-5 chunk
-    BYTE*       list1;          // +0x0004 subchunk list A
-    BYTE*       list2;          // +0x0008 subchunk list B
-    BYTE*       list3;          // +0x000c subchunk list C
-    BYTE*       list4;          // +0x0010 subchunk list D
-    int         curFrame;       // +0x0014
-    int         duration;       // +0x0018 (timeline short +6)
-    int         particleLife;   // +0x001c (type-1 record ushort +0x22)
-    FFXIFile*   file;           // +0x0020
-    Particle*   particles[MAX_GROUP_PARTICLES]; // +0x0024
-    int         particleCount;  // +0x1024
-    int         spawnCounter;   // +0x1028
-    EffectElement* element;     // +0x102c
-    BYTE*       table1[256];    // +0x1030
-    BYTE*       table2[256];    // +0x1430
-    BYTE*       table3[256];    // +0x1830
-    BYTE*       table4[256];    // +0x1c30
-    BYTE*       table5[256];    // +0x2030 (keyframe payload pointers)
+    // Source chunk (read-only, inside DAT) and owned copy of chunk+0x90..end
+    BYTE*  chunk;
+    BYTE*  payloadCopy;
+    DWORD  payloadSize;
+    BYTE*  list[4];                 // list1..list4 (inside payloadCopy)
+    FFXIFile* file;
+    DWORD  id;
+    int    depth;
+    // Group header
+    float  durationSec, spawnPeriodSec;
+    int    spawnCount;
+    bool   flag79;
+    // Particle layout (list2 type 1)
+    int    extraBytes, particleStride;
+    float  lifetimeSec;
+    // Resolved references
+    EffectElement* element;
+    void*  pointTable;              // type 0x3E (0x4F)
+    IDirect3DTexture9* overrideTex; // type 0x20 (0x55)
+    BYTE*  childChunk[MAX_EFFECT_CHILDREN];
+    // Runtime state
+    DWORD  groupFlags, blendFlags;
+    float  anchor[3];
+    float  groundValue;
+    float  transform[16];
+    float  frameAccum;
+    float  spawnTimerSec;
+    int    spawnCounter;
+    bool   dying;
+    // Particles (contiguous buffer)
+    BYTE*  particles;
+    int    particleBytes;
+    int    particleCap;
+    int    particleCount;
+    int    spawnBatchCount;
+    // Child groups (owned)
+    EffectGroup* children[MAX_EFFECT_CHILDREN];
+    int    childCount;
 };
+
+inline BYTE* ParticleAt(EffectGroup* g, int i) { return g->particles + i * g->particleStride; }
 
 struct Effect
 {
@@ -302,7 +311,7 @@ BOOL ParseSoundElement(SoundElement* s, FFXIFile* file, int id);
 void SpawnSoundElement(Effect* e, int maxTime, int id);
 
 // effect_data
-BOOL FreeGroupData(EffectGroup* g);
+void FreeGroupData(EffectGroup* g);
 BOOL FreeEffect(Effect* e);
 BOOL SetupMainChunk(Effect* e, BYTE* chunk);
 BOOL FindMainChunk(Effect* e, FFXIFile* file, DWORD id);
@@ -312,12 +321,10 @@ void ChooseDefaultSchedule(void);
 void RefreshScheduleCombo(void);
 BOOL LoadEffectGroup(EffectGroup* g, FFXIFile* file, int id);
 BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk);
+EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk);
 void CreateEffectGroup(Effect* e, int duration, int id);
 
 // effect_runtime
-BOOL UpdateParticle(EffectGroup* g, Particle* p);
-BOOL UpdateParticleSystem(EffectGroup* g);
-BOOL DrawParticleSprite(EffectGroup* g, Particle* p);
 BOOL DrawEffectGroup(EffectGroup* g);
 BOOL UpdateEffectFrame(Effect* e);
 BOOL DrawEffectFrame(Effect* e);

@@ -53,3 +53,25 @@ DWORD MulColor255(DWORD color, DWORD mul)
            (MulComponent((color >> 8)  & 0xff, (mul >> 8)  & 0xff) << 8)  |
             MulComponent(color & 0xff, mul & 0xff);
 }
+
+BYTE* RemapPayloadOffset(BYTE* payloadCopy, DWORD payloadSize, DWORD chunkOffset)
+{
+    if (!payloadCopy) return NULL;
+    if (chunkOffset < 0x90) return NULL;
+    DWORD rel = chunkOffset - 0x90;
+    // a list pointer must leave room for at least a 4-byte record header
+    if (rel > payloadSize || payloadSize - rel < 4) return NULL;
+    return payloadCopy + rel;
+}
+
+bool AdvanceRecord(const BYTE** rec, const BYTE* listStart, const BYTE* listEnd)
+{
+    if (!rec || !*rec || !listStart || !listEnd) return false;
+    const BYTE* p = *rec;
+    if (p < listStart || p + 4 > listEnd) return false;
+    int len = RecLen(p);
+    if (len <= 0) return false;
+    if (p + len > listEnd) return false;
+    *rec = p + len;
+    return true;
+}
