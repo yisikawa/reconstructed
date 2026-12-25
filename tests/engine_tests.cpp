@@ -2,6 +2,7 @@
 // Built and run by tests/build_tests.bat.
 
 #include "../effect_channel.h"
+#include "../effect_elements.h"
 #include <math.h>
 
 // -----------------------------------------------------------------------------
@@ -80,6 +81,66 @@ static bool TestColor()
     return true;
 }
 
+// Build a 32-byte synthetic DAT: root (type=1, next=1) + one chunk at +16.
+static BYTE* MakeSyntheticDat(DWORD chunkId, int chunkType)
+{
+    BYTE* buf = new BYTE[32];
+    ZeroMemory(buf, 32);
+    *(DWORD*)(buf + 4)  = 1u | (1u << 7);   // root: type 1, next 1
+    *(DWORD*)(buf + 16) = chunkId;          // chunk at +16
+    *(DWORD*)(buf + 20) = (DWORD)chunkType; // type, next 0
+    return buf;
+}
+
+static bool TestFindChunkFallback()
+{
+    BYTE* pbuf = MakeSyntheticDat(0x4D495250u, 0x1f); // "PRIM"
+    BYTE* sbuf = MakeSyntheticDat(0x52414853u, 0x1f); // "SHAR"
+
+    FFXIFile primary, shared;
+    primary.pdat = pbuf; primary.dwSize = 32;
+    shared.pdat  = sbuf; shared.dwSize  = 32;
+
+    BYTE*  savedPdat  = g_sharedFile.pdat;
+    DWORD  savedSize  = g_sharedFile.dwSize;
+    bool   savedReady = g_sharedReady;
+    g_sharedFile.pdat = shared.pdat;
+    g_sharedFile.dwSize = shared.dwSize;
+    g_sharedReady = true;
+
+    bool ok = true;
+    FFXIFile* used = NULL;
+    DATHEAD* h = FindChunkFallback(&primary, 0x4D495250u, 0x1f, &used);
+    if (!h || (BYTE*)h != pbuf + 16 || used != &primary) ok = false;
+
+    used = NULL;
+    h = FindChunkFallback(&primary, 0x52414853u, 0x1f, &used);
+    if (!h || (BYTE*)h != sbuf + 16 || used != &g_sharedFile) ok = false;
+
+    used = NULL;
+    h = FindChunkFallback(&primary, 0x4E4F4E45u, 0x1f, &used);
+    if (h != NULL) ok = false;
+
+    g_sharedFile.pdat = savedPdat;
+    g_sharedFile.dwSize = savedSize;
+    g_sharedReady = savedReady;
+    primary.pdat = NULL; primary.dwSize = 0;
+    shared.pdat = NULL;  shared.dwSize = 0;
+    delete[] pbuf;
+    delete[] sbuf;
+    return ok;
+}
+
+static bool TestElementSourceFile()
+{
+    FFXIFile shared;
+    EffectElementC el;
+    if (el.m_sourceFile != NULL) return false;
+    el.SetSourceFile(&shared);
+    if (el.m_sourceFile != &shared) return false;
+    return true;
+}
+
 static void RunTest(const char* name, bool (*fn)())
 {
     bool ok = fn();
@@ -92,6 +153,8 @@ int main()
     RunTest("test_rec_helpers", TestRecHelpers);
     RunTest("test_eval_keyframe", TestEvalKeyframe);
     RunTest("test_color", TestColor);
+    RunTest("test_find_chunk_fallback", TestFindChunkFallback);
+    RunTest("test_element_source_file", TestElementSourceFile);
     if (g_failures > 0) {
         printf("%d test(s) FAILED\n", g_failures);
         return 1;

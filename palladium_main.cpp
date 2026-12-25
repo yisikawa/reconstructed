@@ -190,6 +190,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     (void)lpCmdLine;
 
     InitFFXIDataFolder();
+    InitSharedFile();
 
     HFONT hFont = CreateFontA(0x0c, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x30, "Arial");
 

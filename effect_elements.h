@@ -5,7 +5,7 @@
 class EffectElement
 {
 public:
-    EffectElement() : m_color(0x80808080), m_uvU(0.0f), m_uvV(0.0f), m_child(NULL) {}
+    EffectElement() : m_color(0x80808080), m_uvU(0.0f), m_uvV(0.0f), m_child(NULL), m_sourceFile(NULL) {}
     virtual ~EffectElement() {}
     virtual BOOL Setup(BYTE* chunk) = 0;
     virtual BOOL Draw(float t) = 0;
@@ -16,10 +16,12 @@ public:
     void SetBlue(float f);
     void SetGreen(float f);
     void SetRed(float f);
+    void SetSourceFile(FFXIFile* f) { m_sourceFile = f; }
 
     DWORD m_color;      // +0x08 (ARGB)
     float m_uvU, m_uvV; // +0x0c, +0x10
     IUnknown* m_child;  // +0x14
+    FFXIFile* m_sourceFile; // DAT file the element's chunk was loaded from
 };
 
 // ---- class A: textured mesh with indexed vertex groups -----

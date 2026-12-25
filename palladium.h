@@ -249,6 +249,8 @@ extern TexCacheEntry       g_texCache[MAX_TEXTURES];
 extern int                 g_texCount;
 
 extern FFXIFile            g_effectFile;
+extern FFXIFile            g_sharedFile;
+extern bool                g_sharedReady;
 extern Effect*             g_pEffect;
 
 extern EffectCategory      g_categories[MAX_EFFECT_CATEGORIES];
@@ -279,6 +281,8 @@ float InterpKeyframe(const float* key, float t);
 
 // ffxi_file
 void InitFFXIDataFolder(void);
+void InitSharedFile(void);
+DATHEAD* FindChunkFallback(FFXIFile* primary, DWORD id, int type, FFXIFile** usedFile);
 
 // d3d_gfx
 IDirect3DTexture9* CreatTex(LPSTR dat);

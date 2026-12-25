@@ -181,8 +181,9 @@ BOOL EffectElementC::Draw(float t)
     // layout. Newer FFXI data can contain indices outside the loaded file
     // (the original Palladium .exe also crashes with C0000005 there), so skip
     // such vertices instead of faulting.
-    const BYTE* fileStart = g_effectFile.pdat;
-    const BYTE* fileEnd   = (fileStart ? fileStart + g_effectFile.dwSize : NULL);
+    const BYTE* fileStart = m_sourceFile ? m_sourceFile->pdat : NULL;
+    DWORD fileSize = m_sourceFile ? m_sourceFile->dwSize : 0;
+    const BYTE* fileEnd = fileStart ? fileStart + fileSize : NULL;
 #define IN_FILE_RANGE(ptr, size) (fileStart != NULL && \
         (const BYTE*)(ptr) >= fileStart && (const BYTE*)(ptr) + (size) <= fileEnd && \
         (const BYTE*)(ptr) + (size) >= (const BYTE*)(ptr))

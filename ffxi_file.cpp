@@ -2,6 +2,8 @@
 
 char g_ffxiDir[512];
 FFXIFile g_effectFile;
+FFXIFile g_sharedFile;           // ROM\0\0.DAT (shared common effect chunks)
+bool     g_sharedReady = false;
 
 // -----------------------------------------------------------------------------
 // FFXI install folder (old_src/ffxi.cpp). DAT files are opened by relative
@@ -27,6 +29,12 @@ void InitFFXIDataFolder(void)
     if (len > 0 && g_ffxiDir[len - 1] != '\\') {
         lstrcatA(g_ffxiDir, "\\");
     }
+}
+
+// Shared common effect chunks (ROM\0\0.DAT): fallback for mdam / hit* / etc.
+void InitSharedFile(void)
+{
+    g_sharedReady = g_sharedFile.LoadDirect("ROM\\0\\0.DAT");
 }
 
 bool FFXIFile::LoadFile()
@@ -80,6 +88,25 @@ DATHEAD* FFXIFile::FindChunk(DWORD id, int type)
         if (next == 0) return NULL;
         p += next * 16;
         if (p >= pdat + dwSize) return NULL;
+    }
+    return NULL;
+}
+
+// Search primary DAT first, then the shared ROM\0\0.DAT for missing chunks
+// (e.g. 2801 ケアル's mdam sub-effect).
+DATHEAD* FindChunkFallback(FFXIFile* primary, DWORD id, int type, FFXIFile** usedFile)
+{
+    if (usedFile) *usedFile = primary;
+    if (primary) {
+        DATHEAD* h = primary->FindChunk(id, type);
+        if (h) return h;
+    }
+    if (g_sharedReady && primary != &g_sharedFile) {
+        DATHEAD* h = g_sharedFile.FindChunk(id, type);
+        if (h) {
+            if (usedFile) *usedFile = &g_sharedFile;
+            return h;
+        }
     }
     return NULL;
 }

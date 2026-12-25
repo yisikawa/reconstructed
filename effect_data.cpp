@@ -117,7 +117,10 @@ void SpawnSubEffect(Effect* e, int param, int id)
     Effect* sub = new Effect();
     ZeroMemory(sub, sizeof(Effect));
     e->subEffects[e->subCount++] = sub;
-    FindMainChunk(sub, e->file, (DWORD)id);
+    FFXIFile* used = NULL;
+    DATHEAD* chunk = FindChunkFallback(e->file, (DWORD)id, 7, &used);
+    sub->file = used ? used : e->file;
+    if (chunk) SetupMainChunk(sub, (BYTE*)chunk);
 }
 
 // Enumerate all type-7 timeline chunks in the loaded DAT as selectable
@@ -238,24 +241,30 @@ BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk)
             int kind = (int)rec[0x21];
             DATHEAD* sub = NULL;
             if (kind == 0x0b) {
-                sub = g->file->FindChunk(*(DWORD*)(rec + 0x0c), 0x1f);
+                FFXIFile* used = NULL;
+                sub = FindChunkFallback(g->file, *(DWORD*)(rec + 0x0c), 0x1f, &used);
                 if (sub) {
                     EffectElementA* el = new EffectElementA();
                     g->element = el;
+                    el->SetSourceFile(used ? used : g->file);
                     el->Setup((BYTE*)sub);
                 }
             } else if (kind == 0x0e) {
-                sub = g->file->FindChunk(*(DWORD*)(rec + 0x0c), 0x21);
+                FFXIFile* used = NULL;
+                sub = FindChunkFallback(g->file, *(DWORD*)(rec + 0x0c), 0x21, &used);
                 if (sub) {
                     EffectElementB* el = new EffectElementB();
                     g->element = el;
+                    el->SetSourceFile(used ? used : g->file);
                     el->Setup((BYTE*)sub);
                 }
             } else if (kind == 0x1d) {
-                sub = g->file->FindChunk(*(DWORD*)(rec + 0x0c), 0x25);
+                FFXIFile* used = NULL;
+                sub = FindChunkFallback(g->file, *(DWORD*)(rec + 0x0c), 0x25, &used);
                 if (sub) {
                     EffectElementC* el = new EffectElementC();
                     g->element = el;
+                    el->SetSourceFile(used ? used : g->file);
                     el->Setup((BYTE*)sub);
                 }
             }
