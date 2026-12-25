@@ -1278,6 +1278,432 @@ static bool TestUpdateMatrixInherit()
     return pass;
 }
 
+// -----------------------------------------------------------------------------
+// Task 6: GroupUpdate, child lifecycle, timeline helpers
+// -----------------------------------------------------------------------------
+// Timeline records: rec[0] = op, rec[1] = record length in DWORDs (signed
+// byte), rec+4 = u16 delta frames, rec+6 = u16 arg, rec+8 = id.
+static bool TestTimelineSkip()
+{
+    BYTE buf[64];
+    ZeroMemory(buf, sizeof(buf));
+    BYTE* r3d = buf;              // 0x3D '=' block start (12 bytes)
+    r3d[0] = 0x3D; r3d[1] = 3; *(WORD*)(r3d + 4) = 5;
+    BYTE* rBody = buf + 12;       // 0x01 filler inside block (8 bytes)
+    rBody[0] = 0x01; rBody[1] = 2; *(WORD*)(rBody + 4) = 7;
+    BYTE* r3e = buf + 20;         // 0x3E block end (12 bytes)
+    r3e[0] = 0x3E; r3e[1] = 3; *(WORD*)(r3e + 4) = 11;
+    BYTE* r2 = buf + 32;          // 0x02 create group (12 bytes)
+    r2[0] = 0x02; r2[1] = 3; *(WORD*)(r2 + 4) = 13; *(WORD*)(r2 + 6) = 60;
+    *(DWORD*)(r2 + 8) = 0x31707267u;
+    BYTE* r69 = buf + 44;         // 0x69 'i' end (12 bytes)
+    r69[0] = 0x69; r69[1] = 3; *(WORD*)(r69 + 4) = 17;
+    BYTE* rEnd = buf + 56;        // terminator op 0
+    rEnd[0] = 0;
+
+    BYTE one[128];
+    ZeroMemory(one, sizeof(one));
+    one[0] = 0x02; one[1] = 0x1F; // 31 DWORDs -> 124 bytes
+    if (TimelineNext(one) != one + 124) return false;
+    if (TimelineNext(r3d) != rBody) return false;
+    if (TimelineNext(rBody) != r3e) return false;
+    if (TimelineNext(r3e) != r2) return false;
+    if (TimelineNext(r2) != r69) return false;
+    if (TimelineNext(r69) != rEnd) return false;
+    if (TimelineNext(rEnd) != rEnd) return false;
+
+    // skip starts at 0x3D, passes the block body and the 0x3E marker and
+    // returns the record after 0x3E
+    if (TimelineSkipToAfter(r3d, 0x3E) != r2) return false;
+    // same result when starting right after 0x3D
+    if (TimelineSkipToAfter(rBody, 0x3E) != r2) return false;
+    // current record matches op -> next record
+    if (TimelineSkipToAfter(r2, 0x02) != r69) return false;
+    // op not present -> stops at the terminator
+    if (TimelineSkipToAfter(r3d, 0x55) != rEnd) return false;
+    if (TimelineSkipToAfter(rEnd, 0x3E) != rEnd) return false;
+
+    if (TimelineSkipToEnd(r3d) != rEnd) return false;
+    if (TimelineSkipToEnd(r2) != rEnd) return false;
+    if (TimelineSkipToEnd(rEnd) != rEnd) return false;
+    if (*TimelineSkipToEnd(r69) != 0) return false;
+    return true;
+}
+
+static bool TestGroupSpawnAndLifetime()
+{
+    const float dt = 1.0f / 60.0f;
+    BYTE list2[4] = {0, 0, 0, 0};
+    const int stride = PARTICLE_BASE_BYTES;
+    BYTE* particles = new BYTE[4 * stride + 16];
+    ZeroMemory(particles, 4 * stride);
+    memset(particles + 4 * stride, 0xCC, 16);
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.list[1] = list2;
+    g.payloadCopy = list2;
+    g.payloadSize = sizeof(list2);
+    g.durationSec = 3.0f / 60.0f;
+    g.spawnPeriodSec = 1.0f / 60.0f;
+    g.spawnCount = 2;
+    // spawnBatchCount is left 0: GroupUpdate falls back to spawnCount
+    g.lifetimeSec = 1.0f / 60.0f;
+    g.extraBytes = 0;
+    g.particleStride = stride;
+    g.particleCap = 4;
+    g.particleBytes = 4 * stride;
+    g.particles = particles;
+
+    bool pass = true;
+    GroupUpdate(&g, dt);
+    if (!Approx(g.frameAccum, 1.0f / 60.0f)) pass = false;
+    if (g.spawnCounter != 2) pass = false;
+    if (g.particleCount != 0) pass = false; // lifetime 1 frame -> expired/removed
+    if (g.dying) pass = false;
+
+    GroupUpdate(&g, dt);
+    if (!Approx(g.frameAccum, 2.0f / 60.0f)) pass = false;
+    if (g.spawnCounter != 4) pass = false;
+    if (g.particleCount != 0) pass = false;
+    if (g.dying) pass = false;
+
+    GroupUpdate(&g, dt);
+    if (!Approx(g.frameAccum, 3.0f / 60.0f)) pass = false;
+    if (g.spawnCounter != 4) pass = false; // duration reached: stop spawning
+    if (!g.dying) pass = false;
+    if (g.particleCount != 0) pass = false;
+
+    GroupUpdate(&g, dt);
+    if (!Approx(g.frameAccum, 4.0f / 60.0f)) pass = false;
+    if (g.spawnCounter != 4) pass = false;
+    if (!g.dying) pass = false;
+    if (g.particleCount != 0) pass = false;
+    if (g.particleCap != 4 || g.particleBytes != 4 * stride) pass = false;
+    if (g.spawnBatchCount != 2) pass = false;
+    for (int i = 0; i < 4 * stride; i++)
+        if (particles[i] != 0) { pass = false; break; }
+    for (int i = 0; i < 16; i++)
+        if (particles[4 * stride + i] != 0xCC) { pass = false; break; }
+    delete[] particles;
+    return pass;
+}
+
+static bool TestChildLimits()
+{
+    BYTE dummy[16];
+    ZeroMemory(dummy, sizeof(dummy));
+
+    EffectGroup parent;
+    ZeroMemory(&parent, sizeof(parent));
+    parent.chunk = dummy;
+    parent.depth = 8;
+    if (CreateChildGroupFromChunk(&parent, dummy) != NULL) return false;
+    if (parent.childCount != 0) return false;
+
+    ZeroMemory(&parent, sizeof(parent));
+    parent.chunk = dummy;
+    parent.depth = 0;
+    parent.childCount = MAX_EFFECT_CHILDREN;
+    if (CreateChildGroupFromChunk(&parent, dummy) != NULL) return false;
+    if (parent.childCount != MAX_EFFECT_CHILDREN) return false;
+    return true;
+}
+
+static bool TestChildCleanup()
+{
+    const float dt = 1.0f / 60.0f;
+    const int stride = PARTICLE_BASE_BYTES + 0x20;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup* child = new EffectGroup();
+    ZeroMemory(child, sizeof(EffectGroup));
+    child->dying = true;
+    child->particleCount = 0;
+    child->durationSec = 10.0f;
+    child->lifetimeSec = 10.0f;
+
+    BYTE list2[32];
+    ZeroMemory(list2, sizeof(list2));
+    MakeList2Rec(list2, 0x3C, 0, 16);
+    *(EffectGroup**)(list2 + 8) = child;
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.list[1] = list2;
+    g.payloadCopy = list2;
+    g.payloadSize = sizeof(list2);
+    g.extraBytes = 0x20;
+    g.particleStride = stride;
+    g.particleCap = 1;
+    g.particleBytes = stride;
+    g.particles = particles;
+    g.particleCount = 1;
+    g.lifetimeSec = 10.0f;
+    g.durationSec = 10.0f;
+    g.dying = true; // skip spawning; keep the hand-placed particle
+    g.children[0] = child;
+    g.childCount = 1;
+
+    ChanWord* w = (ChanWord*)particles;
+    w[P_DW_SCALE].f = w[P_DW_SCALE + 1].f = w[P_DW_SCALE + 2].f = 1.0f;
+    ChanWord* ext = ParticleExt(particles, 0);
+    ext[0].p = child;
+    ext[3].p = &g; // sentinel pointer that must not be cleared
+    ext[5].p = child;
+
+    GroupUpdate(&g, dt);
+
+    bool pass = true;
+    if (g.childCount != 0) pass = false;
+    if (g.children[0] != NULL) pass = false;
+    if (g.particleCount != 1) pass = false;
+    if (ext[0].p != NULL) pass = false;
+    if (ext[3].p != &g) pass = false;
+    if (ext[5].p != NULL) pass = false;
+    if (*(EffectGroup**)(list2 + 8) != NULL) pass = false;
+    delete[] particles;
+    return pass;
+}
+
+// list2 0x3C: after copying the parent particle state to the child group the
+// child's spawn batch runs and each spawned particle receives a frame update
+// (AltanaView FUN_0040e600 / FUN_0040e650 tail).
+static bool TestSpawn0x3CChildUpdate()
+{
+    EffectGroup child;
+    ZeroMemory(&child, sizeof(child));
+    const int stride = PARTICLE_BASE_BYTES;
+    child.particles = new BYTE[4 * stride];
+    ZeroMemory(child.particles, 4 * stride);
+    child.particleStride = stride;
+    child.particleCap = 4;
+    child.particleBytes = 4 * stride;
+    BYTE childList2[4] = {0, 0, 0, 0};
+    child.list[1] = childList2;
+    child.payloadCopy = childList2;
+    child.payloadSize = sizeof(childList2);
+    child.spawnCount = 2;
+    child.lifetimeSec = 1.0f;
+    child.durationSec = 1.0f;
+
+    BYTE parentList2[32];
+    ZeroMemory(parentList2, sizeof(parentList2));
+    MakeList2Rec(parentList2, 0x3C, 0, 16);
+    *(EffectGroup**)(parentList2 + 8) = &child;
+
+    BYTE* pparticles = new BYTE[stride];
+    ZeroMemory(pparticles, stride);
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.id = 0x11223344u;
+    g.list[1] = parentList2;
+    g.payloadCopy = parentList2;
+    g.payloadSize = sizeof(parentList2);
+    g.particleStride = stride;
+    g.particleCap = 1;
+    g.particleBytes = stride;
+    g.particles = pparticles;
+    g.lifetimeSec = 1.0f;
+    g.durationSec = 1.0f;
+    g.transform[0] = g.transform[5] = g.transform[10] = g.transform[15] = 1.0f;
+    g.transform[12] = 7.0f; // parent translation x=7
+
+    SpawnParticle(&g);
+
+    bool pass = true;
+    if (g.particleCount != 1) pass = false;
+    if (!child.hasParticleState) pass = false;
+    if (memcmp(child.particleState, pparticles, PARTICLE_BASE_BYTES) != 0) pass = false;
+    if (child.particleCount != 2) pass = false;
+    if (child.spawnCounter != 2) pass = false;
+    if (!Approx(child.transform[12], 7.0f)) pass = false;
+    for (int i = 0; i < child.particleCount; i++) {
+        BYTE* cp = child.particles + i * stride;
+        ChanWord* cw = (ChanWord*)cp;
+        if (cw[P_DW_GROUP].p != &child) pass = false;
+        if (!Approx(cw[P_DW_AGE].f, 1.0f / 60.0f)) pass = false;
+        if (!Approx(cw[P_DW_MATRIX + 12].f, 7.0f)) pass = false;
+    }
+    delete[] pparticles;
+    delete[] child.particles;
+    return pass;
+}
+
+// Group transform initialization: identity default for groups without a
+// parent transform; list1 type 0x11 with rec+4 != 0 resets to identity;
+// rec+4 == 0 leaves the transform alone; parent-initialized children skip it.
+static bool TestGroupUpdateTransformInit()
+{
+    const float dt = 1.0f / 60.0f;
+    bool pass = true;
+
+    // A: no list1 records, zero transform -> identity default
+    {
+        BYTE list1[4] = {0, 0, 0, 0};
+        EffectGroup g;
+        ZeroMemory(&g, sizeof(g));
+        g.list[0] = list1;
+        g.payloadCopy = list1;
+        g.payloadSize = sizeof(list1);
+        g.dying = true;
+        g.durationSec = 1.0f;
+        g.lifetimeSec = 1.0f;
+        GroupUpdate(&g, dt);
+        for (int i = 0; i < 16; i++)
+            if (!Approx(g.transform[i], (i % 5 == 0) ? 1.0f : 0.0f)) pass = false;
+    }
+
+    // B: list1 type 0x11 rec+4 != 0 resets a non-zero transform to identity
+    {
+        BYTE list1[16];
+        ZeroMemory(list1, sizeof(list1));
+        MakeList2Rec(list1, 0x11, 0, 8);
+        *(DWORD*)(list1 + 4) = 2;
+        EffectGroup g;
+        ZeroMemory(&g, sizeof(g));
+        g.list[0] = list1;
+        g.payloadCopy = list1;
+        g.payloadSize = sizeof(list1);
+        g.dying = true;
+        g.durationSec = 1.0f;
+        g.lifetimeSec = 1.0f;
+        for (int i = 0; i < 4; i++) g.transform[i * 5] = 1.0f;
+        g.transform[12] = 5.0f;
+        GroupUpdate(&g, dt);
+        for (int i = 0; i < 16; i++)
+            if (!Approx(g.transform[i], (i % 5 == 0) ? 1.0f : 0.0f)) pass = false;
+    }
+
+    // C: list1 type 0x11 rec+4 == 0 keeps the existing transform
+    {
+        BYTE list1[16];
+        ZeroMemory(list1, sizeof(list1));
+        MakeList2Rec(list1, 0x11, 0, 8);
+        *(DWORD*)(list1 + 4) = 0;
+        EffectGroup g;
+        ZeroMemory(&g, sizeof(g));
+        g.list[0] = list1;
+        g.payloadCopy = list1;
+        g.payloadSize = sizeof(list1);
+        g.dying = true;
+        g.durationSec = 1.0f;
+        g.lifetimeSec = 1.0f;
+        for (int i = 0; i < 4; i++) g.transform[i * 5] = 1.0f;
+        g.transform[12] = 5.0f;
+        GroupUpdate(&g, dt);
+        if (!Approx(g.transform[12], 5.0f)) pass = false;
+        if (!Approx(g.transform[0], 1.0f)) pass = false;
+    }
+
+    // D: parent-initialized transform ignores the type 0x11 reset
+    {
+        BYTE list1[16];
+        ZeroMemory(list1, sizeof(list1));
+        MakeList2Rec(list1, 0x11, 0, 8);
+        *(DWORD*)(list1 + 4) = 3;
+        EffectGroup child;
+        ZeroMemory(&child, sizeof(child));
+        child.list[0] = list1;
+        child.payloadCopy = list1;
+        child.payloadSize = sizeof(list1);
+        child.dying = true;
+        child.durationSec = 1.0f;
+        child.lifetimeSec = 1.0f;
+        float parentM[16];
+        ZeroMemory(parentM, sizeof(parentM));
+        parentM[0] = parentM[5] = parentM[10] = parentM[15] = 1.0f;
+        parentM[12] = 9.0f;
+        SyncChildTransform(&child, parentM);
+        GroupUpdate(&child, dt);
+        if (!Approx(child.transform[12], 9.0f)) pass = false;
+        if (!Approx(child.transform[0], 1.0f)) pass = false;
+    }
+    return pass;
+}
+
+// UpdateEffectFrame timeline: 0x02 creates a group with catch-up update,
+// 0x3D skips through the next 0x3E (ignoring its delta), 0x69 jumps to the
+// terminator, and groups receive one 1/60s update per call.
+static bool TestUpdateEffectFrameTimeline()
+{
+    const DWORD chunkSize = 0x100;
+    const DWORD id = 0x31707267u; // 'grp1'
+    BYTE* chunk = NULL;
+    BYTE* dat = MakeDatWithGroupChunk(id, chunkSize, &chunk);
+    *(WORD*)(chunk + 0x76) = 59;   // spawnPeriod = 60/60 = 1.0s
+    chunk[0x78] = 0;               // spawnCount = 1
+    chunk[0x79] = 0;
+    *(DWORD*)(chunk + 0x80) = 0x90;  // list1 terminator (zeroed payload start)
+    *(DWORD*)(chunk + 0x84) = 0x94;  // list2 type 1 record
+    *(DWORD*)(chunk + 0x88) = 0xBC;  // list3 terminator
+    *(DWORD*)(chunk + 0x8C) = 0xC0;  // list4 terminator
+    BYTE* rec = chunk + 0x94;
+    rec[0] = 1;
+    rec[1] = 9;                        // 36 bytes
+    memcpy(rec + 0x0C, "nulp", 4);
+    rec[0x20] = 0;                     // extraBytes
+    rec[0x21] = 0x57;                  // kind nulp (no element)
+    *(WORD*)(rec + 0x22) = 120;        // lifetime 2.0s
+
+    FFXIFile file;
+    file.pdat = dat;
+    file.dwSize = 16 + chunkSize;
+
+    BYTE timeline[64];
+    ZeroMemory(timeline, sizeof(timeline));
+    BYTE* r0 = timeline;        // 0x02 create group, duration 60 frames
+    r0[0] = 0x02; r0[1] = 3; *(WORD*)(r0 + 4) = 0; *(WORD*)(r0 + 6) = 60;
+    *(DWORD*)(r0 + 8) = id;
+    BYTE* r1 = timeline + 12;   // 0x3D skip block, delta 5
+    r1[0] = 0x3D; r1[1] = 3; *(WORD*)(r1 + 4) = 5;
+    BYTE* r2 = timeline + 24;   // filler inside block, delta 7
+    r2[0] = 0x01; r2[1] = 2; *(WORD*)(r2 + 4) = 7;
+    BYTE* r3 = timeline + 32;   // block end marker, delta 11
+    r3[0] = 0x3E; r3[1] = 3; *(WORD*)(r3 + 4) = 11;
+    BYTE* r4 = timeline + 44;   // 0x69 end, delta 100
+    r4[0] = 0x69; r4[1] = 3; *(WORD*)(r4 + 4) = 100;
+    BYTE* r5 = timeline + 56;   // terminator
+    r5[0] = 0;
+
+    Effect e;
+    ZeroMemory(&e, sizeof(e));
+    e.mainChunk = chunk;
+    e.timeline = timeline;
+    e.eventTime = 0;
+    e.frame = 10;
+    e.file = &file;
+
+    BOOL ok = UpdateEffectFrame(&e);
+
+    bool pass = true;
+    if (ok != TRUE) pass = false;
+    if (e.groupCount != 1) pass = false;
+    EffectGroup* g = e.groupCount == 1 ? e.groups[0] : NULL;
+    if (!g) {
+        pass = false;
+    } else {
+        if (g->spawnCounter != 1) pass = false;
+        if (g->particleCount != 1) pass = false;
+        if (g->dying) pass = false;
+        // catch-up 10/60 + one frame update 1/60
+        if (!Approx(g->frameAccum, 11.0f / 60.0f)) pass = false;
+    }
+    // 0 + delta(0x3D)=5 + delta(0x69)=100; skipped block deltas not applied
+    if (e.eventTime != 105) pass = false;
+    if (e.timeline != r5) pass = false;
+    if (*e.timeline != 0) pass = false;
+    if (e.frame != 11) pass = false;
+
+    FreeEffect(&e);
+    file.pdat = NULL;
+    file.dwSize = 0;
+    delete[] dat;
+    return pass;
+}
+
 static void RunTest(const char* name, bool (*fn)())
 {
     bool ok = fn();
@@ -1315,6 +1741,13 @@ int main()
     RunTest("test_update_texparam_keyframe", TestUpdateTexParamKeyframe);
     RunTest("test_update_child_links", TestUpdateChildLinks);
     RunTest("test_update_matrix_inherit", TestUpdateMatrixInherit);
+    RunTest("test_timeline_skip", TestTimelineSkip);
+    RunTest("test_group_spawn_and_lifetime", TestGroupSpawnAndLifetime);
+    RunTest("test_child_limits", TestChildLimits);
+    RunTest("test_child_cleanup", TestChildCleanup);
+    RunTest("test_spawn_0x3C_child_update", TestSpawn0x3CChildUpdate);
+    RunTest("test_group_update_transform_init", TestGroupUpdateTransformInit);
+    RunTest("test_update_effect_frame_timeline", TestUpdateEffectFrameTimeline);
     if (g_failures > 0) {
         printf("%d test(s) FAILED\n", g_failures);
         return 1;

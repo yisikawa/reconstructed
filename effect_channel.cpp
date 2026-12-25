@@ -75,3 +75,39 @@ bool AdvanceRecord(const BYTE** rec, const BYTE* listStart, const BYTE* listEnd)
     *rec = p + len;
     return true;
 }
+
+// Timeline record length: rec[1] is interpreted as a signed byte count of
+// DWORDs (design §5.9). AltanaView FUN_004103d0 masks the low 5 bits of
+// rec[1]; valid timeline records have zero upper bits so both agree.
+BYTE* TimelineNext(BYTE* rec)
+{
+    if (!rec) return NULL;
+    return rec + (signed char)rec[1] * 4;
+}
+
+// Advance from rec (inclusive) until the record whose op == op is found and
+// return the record after it. Stops at the op==0 terminator, which is
+// returned as-is when op is not found.
+BYTE* TimelineSkipToAfter(BYTE* rec, int op)
+{
+    if (!rec) return NULL;
+    while (rec[0] != 0) {
+        if (rec[0] == op) return TimelineNext(rec);
+        BYTE* next = TimelineNext(rec);
+        if (!next || next <= rec) return rec; // malformed length: stop safely
+        rec = next;
+    }
+    return rec;
+}
+
+// Advance from rec until the op==0 terminator and return it.
+BYTE* TimelineSkipToEnd(BYTE* rec)
+{
+    if (!rec) return NULL;
+    while (rec[0] != 0) {
+        BYTE* next = TimelineNext(rec);
+        if (!next || next <= rec) return rec; // malformed length: stop safely
+        rec = next;
+    }
+    return rec;
+}

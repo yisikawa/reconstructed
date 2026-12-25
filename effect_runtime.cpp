@@ -66,6 +66,29 @@ void SyncChildTransform(EffectGroup* child, const float parentTransform[16])
 {
     if (!child || !parentTransform) return;
     memcpy(child->transform, parentTransform, 16 * sizeof(float));
+    child->transformFromParent = true; // AltanaView group+0x5d
+}
+
+// Current group update delta used when a particle spawns a child group via
+// list2 0x3C (AltanaView passes the spawn dt through to FUN_0040e600).
+static float s_spawnDt = 1.0f / 60.0f;
+
+// AltanaView FUN_0040e600: grow-style spawn of spawnBatchCount particles into
+// a child group. FUN_0040e650 ends with a FUN_0040f4b0(child, particle, dt)
+// call, so every newly spawned child particle receives one frame update.
+static void SpawnChildBatch(EffectGroup* child, float dt)
+{
+    if (!child || !child->particles) return;
+    int batch = child->spawnBatchCount > 0 ? child->spawnBatchCount : child->spawnCount;
+    if (batch <= 0) batch = 1;
+    int stride = ParticleStrideOf(child);
+    for (int i = 0; i < batch; i++) {
+        if (child->particleCount >= child->particleCap) break;
+        int before = child->particleCount;
+        SpawnParticle(child);
+        if (child->particleCount > before)
+            ParticleFrameUpdate(child, child->particles + before * stride, dt);
+    }
 }
 
 static bool ListRange(const EffectGroup* g, int index, const BYTE** start, const BYTE** end)
@@ -389,12 +412,13 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
         // Child group created at load (rec+8 holds the EffectGroup pointer).
         // AltanaView FUN_0040e650 copies the particle state to child+0xa0 and
         // then calls FUN_0040e600(child, dt) to run the child's spawn batch.
-        // Only the state copy is performed here; the "更新を実行"
-        // (FUN_0040e600) half is explicitly deferred to Task 6, where
-        // GroupUpdate implements child-group updates and lifecycle.
         if (RecHasField(rec, len, 8, 4)) {
             EffectGroup* child = *(EffectGroup**)(rec + 8);
-            if (child) CopyParticleStateToGroup(child, p);
+            if (child) {
+                CopyParticleStateToGroup(child, p);
+                child->transformFromParent = true; // 0x3C children set +0x5d at load
+                SpawnChildBatch(child, s_spawnDt);
+            }
         }
         break;
     }
@@ -732,14 +756,262 @@ void ParticleFrameUpdate(EffectGroup* g, BYTE* p, float dt)
 }
 
 // =============================================================================
-// Temporary stubs from Task 3 (update / draw are implemented in Tasks 5-7)
+// Group update, child lifecycle and timeline (design §5.7 / §5.9)
 // =============================================================================
+
+static bool IsZeroTransform(const float t[16])
+{
+    for (int i = 0; i < 16; i++)
+        if (t[i] != 0.0f) return false;
+    return true;
+}
+
+// AltanaView FUN_0040e580 (list1 type 0x11, rec+4 != 0):
+// - skipped when the transform was initialized from a parent (group+0x5d).
+// - otherwise zeroes the 4x4 matrix and sets the diagonal to 1.0.
+// AltanaView also builds a rotation matrix from a per-file table when
+// (chunk[0x10] & 8) is set and applies a constant scale when
+// groupFlags & 0x20000; neither table/constant exists in Palladium, so the
+// identity matrix is used for those cases as well. Groups without a type 0x11
+// record still start from identity instead of an all-zero matrix.
+static void InitGroupTransform(EffectGroup* g)
+{
+    if (!g || g->transformFromParent) return;
+
+    bool hasType11 = false;
+    const BYTE* start = NULL;
+    const BYTE* end = NULL;
+    if (ListRange(g, 0, &start, &end)) {
+        const BYTE* rec = start;
+        while (rec + 4 <= end && RecType(rec) != 0) {
+            int len = RecLen(rec);
+            if (len <= 0 || rec + len > end) break;
+            if (RecType(rec) == 0x11 && RecHasField(rec, len, 4, 4) &&
+                *(const DWORD*)(rec + 4) != 0)
+                hasType11 = true;
+            const BYTE* next = rec;
+            if (!AdvanceRecord(&next, start, end)) break;
+            rec = next;
+        }
+    }
+
+    if (hasType11 || IsZeroTransform(g->transform)) {
+        ZeroMemory(g->transform, sizeof(g->transform));
+        g->transform[0] = g->transform[5] = 1.0f;
+        g->transform[10] = g->transform[15] = 1.0f;
+    }
+}
+
+// Before freeing a completed child group, drop every reference to it from
+// the parent: particle extension channel words and the list2 0x3C / list4
+// 0x01 records that hold the child pointer at rec+8.
+static void ClearChildReferences(EffectGroup* g, const EffectGroup* child)
+{
+    if (!g || !child) return;
+
+    if (g->particles) {
+        int stride = ParticleStrideOf(g);
+        int extWords = (stride - PARTICLE_BASE_BYTES) / 4;
+        for (int i = 0; i < g->particleCount; i++) {
+            ChanWord* ext = (ChanWord*)(g->particles + i * stride + PARTICLE_BASE_BYTES);
+            for (int w = 0; w < extWords; w++) {
+                if (ext[w].p == child) ext[w].p = NULL;
+            }
+        }
+    }
+
+    for (int li = 1; li <= 3; li += 2) { // list2, list4
+        const BYTE* start = NULL;
+        const BYTE* end = NULL;
+        if (!ListRange(g, li, &start, &end)) continue;
+        const BYTE* rec = start;
+        while (rec + 4 <= end && RecType(rec) != 0) {
+            int len = RecLen(rec);
+            if (len <= 0 || rec + len > end) break;
+            int type = RecType(rec);
+            if (((li == 1 && type == 0x3C) || (li == 3 && type == 0x01)) &&
+                RecHasField(rec, len, 8, 4)) {
+                BYTE* mutableRec = (BYTE*)rec;
+                if (*(EffectGroup**)(mutableRec + 8) == child)
+                    *(EffectGroup**)(mutableRec + 8) = NULL;
+            }
+            const BYTE* next = rec;
+            if (!AdvanceRecord(&next, start, end)) break;
+            rec = next;
+        }
+    }
+}
+
+static void RemoveChildAt(EffectGroup* g, int index)
+{
+    if (!g || index < 0 || index >= g->childCount) return;
+    for (int k = index; k + 1 < g->childCount; k++)
+        g->children[k] = g->children[k + 1];
+    g->childCount--;
+    g->children[g->childCount] = NULL;
+}
+
+// Time-based spawn, per-particle update/expiry and recursive child lifecycle
+// (AltanaView FUN_0040e0b0 equivalent, design §5.7).
+void GroupUpdate(EffectGroup* g, float dt)
+{
+    if (!g) return;
+    if (dt < 0.0f) dt = 0.0f;
+    s_spawnDt = dt;
+
+    InitGroupTransform(g);
+
+    g->frameAccum += dt;
+    if (g->spawnBatchCount <= 0 && g->spawnCount > 0)
+        g->spawnBatchCount = g->spawnCount;
+
+    if (g->spawnTimerSec > 0.0f)
+        g->spawnTimerSec -= dt;
+    int batch = g->spawnBatchCount > 0 ? g->spawnBatchCount : 1;
+    while (g->spawnTimerSec <= 0.0f && g->frameAccum < g->durationSec) {
+        for (int i = 0; i < batch; i++)
+            SpawnParticle(g);
+        g->spawnTimerSec += g->spawnPeriodSec;
+        if (g->spawnPeriodSec <= 0.0f) break; // malformed: avoid spinning
+    }
+    if (g->frameAccum >= g->durationSec)
+        g->dying = true;
+
+    // Per-particle update, then compact away expired particles.
+    if (g->particles) {
+        int stride = ParticleStrideOf(g);
+        int i = 0;
+        while (i < g->particleCount) {
+            BYTE* p = g->particles + i * stride;
+            ParticleFrameUpdate(g, p, dt);
+            float age = ((ChanWord*)p)[P_DW_AGE].f;
+            if (age >= g->lifetimeSec) {
+                int remaining = g->particleCount - i - 1;
+                if (remaining > 0)
+                    memmove(p, p + stride, (size_t)remaining * stride);
+                g->particleCount--;
+                ZeroMemory(g->particles + g->particleCount * stride, stride);
+            } else {
+                i++;
+            }
+        }
+    }
+
+    // Recursive child update; free children that finished (dying and empty).
+    for (int ci = 0; ci < g->childCount && ci < MAX_EFFECT_CHILDREN; ) {
+        EffectGroup* child = g->children[ci];
+        if (!child) {
+            RemoveChildAt(g, ci);
+            continue;
+        }
+        GroupUpdate(child, dt);
+        if (child->dying && child->particleCount == 0) {
+            ClearChildReferences(g, child);
+            FreeGroupData(child);
+            delete child;
+            RemoveChildAt(g, ci);
+            continue;
+        }
+        ci++;
+    }
+}
+
+// Timeline processing + group/sub-effect/sound updates (design §5.9,
+// AltanaView FUN_004103d0 equivalent).
 BOOL UpdateEffectFrame(Effect* e)
 {
-    (void)e;
+    if (!e || !e->mainChunk) return FALSE;
+
+    BYTE* rec = e->timeline;
+    if (rec && *rec != '\0') {
+        if (e->eventTime <= e->frame) {
+            do {
+                if (*rec == 0) break;
+                int op = *rec;
+                short delta = *(short*)(rec + 4);
+                short arg   = *(short*)(rec + 6);
+                int eventTimeAtRec = e->eventTime;
+                BYTE* next = NULL;
+                bool stopTimeline = false;
+
+                switch (op) {
+                case 0x02: {
+                    int before = e->groupCount;
+                    CreateEffectGroup(e, (int)arg, *(int*)(rec + 8));
+                    if (e->groupCount > before) {
+                        EffectGroup* g = e->groups[e->groupCount - 1];
+                        int catchup = e->frame - eventTimeAtRec;
+                        if (g && catchup > 0)
+                            GroupUpdate(g, (float)catchup / 60.0f);
+                    }
+                    next = TimelineNext(rec);
+                    break;
+                }
+                case 0x03: {
+                    int before = e->subCount;
+                    SpawnSubEffect(e, (int)arg, *(int*)(rec + 8));
+                    if (e->subCount > before) {
+                        Effect* sub = e->subEffects[e->subCount - 1];
+                        if (sub) UpdateEffectFrame(sub);
+                    }
+                    next = TimelineNext(rec);
+                    break;
+                }
+                case 0x0A:
+                case 0x0B:
+                case 0x4A:
+                case 0x53:
+                case 0x60:
+                    SpawnSoundElement(e, (int)arg, *(int*)(rec + 8));
+                    next = TimelineNext(rec);
+                    break;
+                case 0x3C:
+                    // target-schedule flag is never set standalone: no-op
+                    next = TimelineNext(rec);
+                    break;
+                case 0x3D:
+                    // '=': skip through the next 0x3E block end marker
+                    next = TimelineSkipToAfter(rec, 0x3E);
+                    break;
+                case 0x69:
+                    // 'i': jump to the timeline terminator and stop
+                    next = TimelineSkipToEnd(rec);
+                    stopTimeline = true;
+                    break;
+                default:
+                    // 0x3F / 0x3B / 0x57 / 0x05 are implemented in Task 8;
+                    // for now only this record's delta time is applied.
+                    next = TimelineNext(rec);
+                    break;
+                }
+
+                if (!next || next <= rec) break; // malformed: stop safely
+                rec = next;
+                e->timeline = rec;
+                e->eventTime += (int)delta;
+                if (stopTimeline) break;
+            } while (e->eventTime <= e->frame && *rec != 0);
+        }
+        e->frame++;
+    }
+
+    for (int i = 0; i < e->groupCount; i++)
+        GroupUpdate(e->groups[i], 1.0f / 60.0f);
+
+    for (int i = 0; i < e->subCount; i++)
+        UpdateEffectFrame(e->subEffects[i]);
+
+    for (int i = 0; i < e->soundCount; i++) {
+        SoundElement* s = e->sounds[i];
+        if (s && s->chunk && s->curTime < s->maxTime)
+            s->curTime++;
+    }
     return TRUE;
 }
 
+// =============================================================================
+// Temporary stub from Task 3 (group draw is implemented in Task 7)
+// =============================================================================
 BOOL DrawEffectGroup(EffectGroup* g)
 {
     (void)g;
