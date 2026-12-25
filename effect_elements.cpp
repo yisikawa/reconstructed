@@ -282,3 +282,160 @@ BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     delete[] buf;
     return TRUE;
 }
+
+// =============================================================================
+// Ring element (kind 0x24, id 'ring')
+// REA of AltanaView:
+//   FUN_0040d790 creates the 0x24-byte object (vtable 0x451e5c) with +8 = 8.
+//   vtable+4  = FUN_0040d0f0 (ElementCommand, list2 0x3A)
+//   vtable+8  = FUN_0040d160 (draw)
+//   vtable+0xc= FUN_0040b540 (empty: no override pass)
+// =============================================================================
+
+// AltanaView FUN_00401f70: per-channel min(255, (a*b) >> 7).
+static DWORD MulColor128Channel(DWORD a, DWORD b)
+{
+    DWORD p = a * b; // 0..65025
+    return (p >= 0x8000u) ? 0xffu : (p >> 7);
+}
+
+DWORD MulColor128(DWORD color, DWORD mul)
+{
+    return (MulColor128Channel((color >> 24) & 0xff, (mul >> 24) & 0xff) << 24) |
+           (MulColor128Channel((color >> 16) & 0xff, (mul >> 16) & 0xff) << 16) |
+           (MulColor128Channel((color >> 8)  & 0xff, (mul >> 8)  & 0xff) << 8)  |
+            MulColor128Channel(color & 0xff, mul & 0xff);
+}
+
+// The 0x3A record stores its colours with bytes 0 and 2 swapped relative to
+// D3DCOLOR ARGB; FUN_0040d0f0 swaps them in place after copying.
+static DWORD RingSwapRB(DWORD c)
+{
+    return ((c >> 16) & 0xffu) | ((c & 0xffu) << 16) | (c & 0xff00u) | (c & 0xff000000u);
+}
+
+int BuildRingVertices(int sides, const float radius[3], const DWORD ringColor[3],
+                      const D3DMATRIX* world, DWORD particleColor,
+                      RingVertex* out, int maxOut)
+{
+    if (!radius || !ringColor || !out || sides <= 0) return 0;
+    int total = sides * 4 + 6;
+    if (total > maxOut) return 0;
+
+    DWORD colors[3];
+    colors[0] = MulColor128(particleColor, ringColor[0]);
+    colors[1] = MulColor128(particleColor, ringColor[1]);
+    colors[2] = MulColor128(particleColor, ringColor[2]);
+
+    D3DXMATRIX ident;
+    if (!world) {
+        D3DXMatrixIdentity(&ident);
+        world = &ident;
+    }
+    const D3DXMATRIX* mat = (const D3DXMATRIX*)world;
+
+    const float twoPi = 6.28318530717958647692f;
+    for (int i = 0; i <= sides; i++) {
+        float ang = ((float)i * twoPi) / (float)sides;
+        float c = cosf(ang);
+        float s = sinf(ang);
+        D3DXVECTOR3 src, dst;
+
+        RingVertex* p1 = &out[1 + 2 * i];               // inner  (R0)
+        RingVertex* p2 = &out[2 + 2 * i];               // middle (R1)
+        RingVertex* p3 = &out[2 * sides + 3 + 2 * i];   // middle (R1, copy)
+        RingVertex* p4 = &out[2 * sides + 4 + 2 * i];   // outer  (R2)
+
+        src = D3DXVECTOR3(c * radius[0], s * radius[0], 0.0f);
+        D3DXVec3TransformCoord(&dst, &src, mat);
+        p1->x = dst.x; p1->y = dst.y; p1->z = dst.z; p1->color = colors[0];
+
+        src = D3DXVECTOR3(c * radius[1], s * radius[1], 0.0f);
+        D3DXVec3TransformCoord(&dst, &src, mat);
+        p2->x = dst.x; p2->y = dst.y; p2->z = dst.z; p2->color = colors[1];
+        p3->x = dst.x; p3->y = dst.y; p3->z = dst.z; p3->color = colors[1];
+
+        src = D3DXVECTOR3(c * radius[2], s * radius[2], 0.0f);
+        D3DXVec3TransformCoord(&dst, &src, mat);
+        p4->x = dst.x; p4->y = dst.y; p4->z = dst.z; p4->color = colors[2];
+    }
+    // AltanaView duplicates the first R0 vertex at index 0 and the last R2
+    // vertex at the end so the single triangle strip starts and closes cleanly.
+    out[0] = out[1];
+    out[total - 1] = out[total - 2];
+    return total;
+}
+
+EffectElementRing::EffectElementRing() : m_sides(8)
+{
+    m_radius[0] = m_radius[1] = m_radius[2] = 0.0f;
+    m_ringColor[0] = m_ringColor[1] = m_ringColor[2] = 0;
+}
+
+BOOL EffectElementRing::Setup(BYTE* chunk)
+{
+    // The ring has no element chunk in the DAT; AltanaView constructs it with
+    // sides = 8 and fills the rest from list2 0x3A (FUN_0040d0f0).
+    (void)chunk;
+    m_sides = 8;
+    m_radius[0] = m_radius[1] = m_radius[2] = 0.0f;
+    m_ringColor[0] = m_ringColor[1] = m_ringColor[2] = 0;
+    return TRUE;
+}
+
+BOOL EffectElementRing::ElementCommand(DWORD arg)
+{
+    // AltanaView FUN_0040d0f0 (ring vtable+4). arg is the address of the
+    // list2 0x3A record's rec+4 payload (0x40d790 pushes ESI = rec+4):
+    //   +0x00..+0x08 : radius[0..2]  (rec+0x04..0x0C)
+    //   +0x10..+0x18 : colours 0..2  (rec+0x14..0x1C; rec+0x10 is skipped)
+    //   +0x20        : side count    (rec+0x24 byte)
+    const BYTE* p = (const BYTE*)(UINT_PTR)arg;
+    if (!p) return FALSE;
+    m_radius[0] = *(const float*)(p + 0x00);
+    m_radius[1] = *(const float*)(p + 0x04);
+    m_radius[2] = *(const float*)(p + 0x08);
+    m_ringColor[0] = RingSwapRB(*(const DWORD*)(p + 0x10));
+    m_ringColor[1] = RingSwapRB(*(const DWORD*)(p + 0x14));
+    m_ringColor[2] = RingSwapRB(*(const DWORD*)(p + 0x18));
+    m_sides = (int)p[0x20];
+    return TRUE;
+}
+
+BOOL EffectElementRing::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
+                                        float uvOffU, float uvOffV,
+                                        IDirect3DTexture9* overrideTex,
+                                        const float* texColor, const float* texParam)
+{
+    (void)t; (void)uvOffU; (void)uvOffV; (void)texColor; (void)texParam;
+    // AltanaView ring vtable+0xc (second/override pass) is FUN_0040b540, an
+    // empty function: nothing is drawn on the type-0x55 override pass.
+    if (overrideTex != NULL) return TRUE;
+    if (!g_pD3DDevice) return FALSE;
+    if (m_sides <= 0) return TRUE; // malformed 0x3A payload: draw nothing
+
+    // FUN_0040d160 reads the particle colour floats directly and doubles the
+    // alpha channel before converting to bytes. Palladium passes the
+    // quantised ARGB (PackColorRGBA); doubling the byte differs from
+    // clamp(2*A)*255+0.5 by at most one unit.
+    DWORD a = (colorMul >> 24) & 0xffu;
+    a = (a > 127u) ? 0xffu : a * 2u;
+    DWORD particleColor = (a << 24) | (colorMul & 0x00ffffffu);
+
+    int count = m_sides * 4 + 6;
+    RingVertex* verts = new RingVertex[count];
+    int n = BuildRingVertices(m_sides, m_radius, m_ringColor, world, particleColor, verts, count);
+    if (n >= 3) {
+        // Vertices are already transformed by the particle matrix; AltanaView
+        // FUN_0040d160 uses FVF 0x42 (XYZ|DIFFUSE), no texture, and one
+        // triangle strip with primitiveCount = vertexCount - 2.
+        D3DXMATRIX ident;
+        D3DXMatrixIdentity(&ident);
+        g_pD3DDevice->SetTransform(D3DTS_WORLD, &ident);
+        g_pD3DDevice->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+        g_pD3DDevice->SetTexture(0, NULL);
+        g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, n - 2, verts, sizeof(RingVertex));
+    }
+    delete[] verts;
+    return TRUE;
+}

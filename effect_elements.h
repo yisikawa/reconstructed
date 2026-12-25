@@ -29,6 +29,11 @@ public:
         return DrawWithParams(NULL, t, m_color, m_uvU, m_uvV, NULL, NULL, NULL);
     }
     virtual BOOL ReleaseChild() { return TRUE; }
+    // list2 0x3A element command (AltanaView FUN_0040d790: element vtable+4).
+    // AltanaView passes the address of the record's rec+4 payload as a DWORD.
+    // ElementA/B/C override it with FUN_00428130 (empty no-op); only the ring
+    // element (FUN_0040d0f0) acts on it.
+    virtual BOOL ElementCommand(DWORD arg) { (void)arg; return TRUE; }
 
     void SwapRedBlue(DWORD c);
     void SetAlpha(float f);
@@ -120,4 +125,58 @@ public:
     float* m_posA;      // +0x40
     float* m_posB;      // +0x44
     IDirect3DTexture9* m_pTex; // +0x14
+};
+
+// ---- colour multiply used by the ring element (AltanaView FUN_00401f70) ----
+// Per channel: min(255, (a * b) >> 7); saturates when the 16-bit product has
+// bit 15 set (>= 0x8000). Unlike MulColor255 this rounds down, not (+127)/255.
+DWORD MulColor128(DWORD color, DWORD mul);
+
+// One vertex emitted by EffectElementRing (AltanaView FUN_0040d160).
+// FVF D3DFVF_XYZ | D3DFVF_DIFFUSE (0x42), 16 bytes.
+struct RingVertex
+{
+    float x, y, z;
+    DWORD color;
+};
+
+// Build the triangle-strip vertices for one particle of a ring element.
+//   sides      : ring+0x08 (segments around the circle, sides+1 angles)
+//   radius     : ring+0x0c/+0x10/+0x14 (inner / middle / outer radius)
+//   ringColor  : ring+0x18/+0x1c/+0x20 (ARGB after the 0x3A R/B swap)
+//   world      : particle matrix (D3DXVec3TransformCoord; NULL = identity)
+//   particleColor: ARGB particle colour with alpha already doubled/clamped
+//                  (AltanaView doubles particle alpha before this point)
+//   out/maxOut : destination buffer
+// Vertex layout (AltanaView FUN_0040d160), total = 4*sides + 6:
+//   [0]               = copy of [1]
+//   [1+2i]   (R0), [2+2i]   (R1)  for i = 0..sides
+//   [2s+3+2i](R1), [2s+4+2i](R2)  for i = 0..sides
+//   [4s+5]            = copy of [4s+4]
+// Returns the number of vertices written, or 0 when sides <= 0 / buffer small.
+int BuildRingVertices(int sides, const float radius[3], const DWORD ringColor[3],
+                      const D3DMATRIX* world, DWORD particleColor,
+                      RingVertex* out, int maxOut);
+
+// ---- kind 0x24 'ring': concentric annulus around each particle --------
+// AltanaView FUN_0040d790 creates a dedicated 0x24-byte object with vtable
+// 0x451e5c for kind 0x24 + id 'ring':
+//   vtable+0  = 0x40d580 (deleting destructor)
+//   vtable+4  = 0x40d0f0 (ElementCommand: list2 0x3A payload)
+//   vtable+8  = 0x40d160 (draw: triangle strip, XYZ|DIFFUSE, no texture)
+//   vtable+0xc= 0x40b540 (empty: no second/override pass)
+class EffectElementRing : public EffectElement
+{
+public:
+    EffectElementRing();
+    virtual BOOL Setup(BYTE* chunk);
+    virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
+                                float uvOffU, float uvOffV,
+                                IDirect3DTexture9* overrideTex,
+                                const float* texColor, const float* texParam);
+    virtual BOOL ElementCommand(DWORD arg);
+
+    int   m_sides;        // ring+0x08 (default 8)
+    float m_radius[3];    // ring+0x0c, +0x10, +0x14
+    DWORD m_ringColor[3]; // ring+0x18, +0x1c, +0x20 (ARGB)
 };

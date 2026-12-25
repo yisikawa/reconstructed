@@ -114,6 +114,133 @@ static bool TestOverrideColorHelpers()
     return true;
 }
 
+// Ring element colour multiply (AltanaView FUN_00401f70): min(255,(a*b)>>7).
+static bool TestRingColorMath()
+{
+    if (MulColor128(0x00000000u, 0xFFFFFFFFu) != 0x00000000u) return false;
+    if (MulColor128(0xFFFFFFFFu, 0xFFFFFFFFu) != 0xFFFFFFFFu) return false;
+    if (MulColor128(0x80808080u, 0x80808080u) != 0x80808080u) return false;
+    // 255*128 = 0x7F80 -> >>7 = 255; 127*129 = 0x3FFF -> 127.
+    if (MulColor128(0xFFFFFFFFu, 0x80808080u) != 0xFFFFFFFFu) return false;
+    if (MulColor128(0x7F7F7F7Fu, 0x81818181u) != 0x7F7F7F7Fu) return false;
+    // 192*192 = 0x9000 saturates, 128*128 = 0x4000 ->128, 64*64 ->32, 32*32 ->8.
+    if (MulColor128(0xC0804020u, 0xC0804020u) != 0xFF802008u) return false;
+    return true;
+}
+
+// Ring ElementCommand (AltanaView FUN_0040d0f0): reads the 0x3A payload
+// buffer passed as rec+4: 3 floats (inner/mid/outer radius), 3 R/B-swapped
+// colours at +0x10..+0x1B (rec+0x14..0x1C), and the side count byte at +0x20
+// (rec+0x24). Sample values below come from ROM\10\9.DAT group 'prn0'.
+static bool TestRingCommand()
+{
+    EffectElementRing ring;
+    if (ring.m_sides != 8) return false;
+    if (ring.m_radius[0] != 0.0f || ring.m_ringColor[0] != 0) return false;
+    if (ring.ElementCommand(0) != FALSE) return false;
+
+    BYTE rec[40];
+    ZeroMemory(rec, sizeof(rec));
+    rec[0] = 0x3A; rec[1] = 10;           // length 40 bytes
+    *(float*)(rec + 4)  = 1.0f;
+    *(float*)(rec + 8)  = 3.8f;
+    *(float*)(rec + 12) = 6.4f;
+    *(DWORD*)(rec + 0x14) = 0x00250021u;
+    *(DWORD*)(rec + 0x18) = 0x80550d21u;
+    *(DWORD*)(rec + 0x1C) = 0x00000000u;
+    rec[0x24] = 8;
+
+    if (ring.ElementCommand((DWORD)(UINT_PTR)(rec + 4)) != TRUE) return false;
+    if (!Approx(ring.m_radius[0], 1.0f)) return false;
+    if (!Approx(ring.m_radius[1], 3.8f)) return false;
+    if (!Approx(ring.m_radius[2], 6.4f)) return false;
+    if (ring.m_ringColor[0] != 0x00210025u) return false;
+    if (ring.m_ringColor[1] != 0x80210d55u) return false;
+    if (ring.m_ringColor[2] != 0x00000000u) return false;
+    if (ring.m_sides != 8) return false;
+
+    // Sides byte changes independently; rec+0x10 is skipped by AltanaView.
+    rec[0x24] = 0x20;
+    *(DWORD*)(rec + 0x10) = 0xDEADBEEFu;
+    if (ring.ElementCommand((DWORD)(UINT_PTR)(rec + 4)) != TRUE) return false;
+    if (ring.m_sides != 0x20) return false;
+    if (!Approx(ring.m_radius[0], 1.0f)) return false;
+
+    // Setup(NULL) restores AltanaView construction defaults (sides = 8).
+    if (ring.Setup(NULL) != TRUE) return false;
+    if (ring.m_sides != 8) return false;
+    if (ring.m_radius[0] != 0.0f || ring.m_ringColor[0] != 0) return false;
+
+    // ElementA/B/C ElementCommand are AltanaView FUN_00428130 (no-op).
+    EffectElementA a;
+    EffectElementB b;
+    EffectElementC c;
+    if (a.ElementCommand(0x12345678u) != TRUE) return false;
+    if (b.ElementCommand(0x12345678u) != TRUE) return false;
+    if (c.ElementCommand(0x12345678u) != TRUE) return false;
+    return true;
+}
+
+// Ring geometry (AltanaView FUN_0040d160): per particle 4*sides+6 vertices
+// forming two triangle strips (R0-R1 and R1-R2) closed around the circle.
+static bool TestRingVertices()
+{
+    const float radius[3] = {1.0f, 2.0f, 3.0f};
+    const DWORD ringColor[3] = {0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu};
+    RingVertex v[64];
+
+    D3DXMATRIX world;
+    D3DXMatrixIdentity(&world);
+    int n = BuildRingVertices(4, radius, ringColor, &world, 0xFFFFFFFFu, v, 64);
+    if (n != 4 * 4 + 6) return false; // 22 vertices
+    if (memcmp(&v[0], &v[1], sizeof(RingVertex)) != 0) return false;
+
+    // i=0: index 1 = R0 (1,0), index 2 = R1 (2,0)
+    if (!Approx(v[1].x, 1.0f) || !Approx(v[1].y, 0.0f)) return false;
+    if (v[1].color != 0xFFFF0000u) return false;
+    if (!Approx(v[2].x, 2.0f) || !Approx(v[2].y, 0.0f)) return false;
+    if (v[2].color != 0xFF00FF00u) return false;
+    // i=1 (90 deg): index 3 = R0 (0,1), index 4 = R1 (0,2)
+    if (!Approx(v[3].x, 0.0f) || !Approx(v[3].y, 1.0f)) return false;
+    if (!Approx(v[4].x, 0.0f) || !Approx(v[4].y, 2.0f)) return false;
+    // i=sides (2pi): index 9 = R0 back at (1,0)
+    if (!Approx(v[9].x, 1.0f) || !Approx(v[9].y, 0.0f)) return false;
+    // Second strip starts at index 2*4+3 = 11: R1 then R2 at angle 0.
+    if (!Approx(v[11].x, 2.0f) || !Approx(v[11].y, 0.0f)) return false;
+    if (v[11].color != 0xFF00FF00u) return false;
+    if (!Approx(v[12].x, 3.0f) || !Approx(v[12].y, 0.0f)) return false;
+    if (v[12].color != 0xFF0000FFu) return false;
+    // Final vertex duplicates the last R2 vertex (R2 at 2pi).
+    if (memcmp(&v[21], &v[20], sizeof(RingVertex)) != 0) return false;
+    if (!Approx(v[20].x, 3.0f) || !Approx(v[20].y, 0.0f)) return false;
+
+    // Vertex colours multiply particle colour by each ring colour
+    // (0x401f70). particle alpha 0x80 doubled=0xFF stays 255 with ring alpha 0xFF.
+    DWORD pc = 0xFF808080u;
+    n = BuildRingVertices(4, radius, ringColor, &world, pc, v, 64);
+    if (n != 22) return false;
+    // A: 255*255 -> 255; R: 128*255=0x7F80 -> 255; G/B: 128*0 -> 0.
+    if (v[1].color != 0xFFFF0000u) return false;
+    if (v[2].color != 0xFF00FF00u) return false;
+    if (v[12].color != 0xFF0000FFu) return false;
+
+    // Translation matrix (AltanaView transforms by the particle matrix +0x10).
+    D3DXMATRIX tr;
+    D3DXMatrixTranslation(&tr, 10.0f, 20.0f, 30.0f);
+    n = BuildRingVertices(4, radius, ringColor, &tr, 0xFFFFFFFFu, v, 64);
+    if (n != 22) return false;
+    if (!Approx(v[1].x, 11.0f) || !Approx(v[1].y, 20.0f) || !Approx(v[1].z, 30.0f)) return false;
+
+    // NULL world means identity.
+    n = BuildRingVertices(4, radius, ringColor, NULL, 0xFFFFFFFFu, v, 64);
+    if (n != 22 || !Approx(v[1].x, 1.0f) || !Approx(v[1].y, 0.0f)) return false;
+
+    // Degenerate inputs are rejected safely.
+    if (BuildRingVertices(0, radius, ringColor, NULL, 0xFFFFFFFFu, v, 64) != 0) return false;
+    if (BuildRingVertices(4, radius, ringColor, NULL, 0xFFFFFFFFu, v, 21) != 0) return false;
+    return true;
+}
+
 // Build a 32-byte synthetic DAT: root (type=1, next=1) + one chunk at +16.
 static BYTE* MakeSyntheticDat(DWORD chunkId, int chunkType)
 {
@@ -343,6 +470,86 @@ static bool TestLoadGroupMalformed()
     FreeGroupData(&g);
     file.pdat = NULL; file.dwSize = 0;
     delete[] dat;
+    return pass;
+}
+
+// Group chunk with list2 = [type 1 kind 0x24 id 'ring'][0x3A payload].
+// Verifies kind 0x24 + id 'ring' creates EffectElementRing and list2 0x3A
+// invokes ElementCommand with the rec+4 pointer.
+static BYTE* MakeRingDat(DWORD chunkId, DWORD elemId, BYTE** chunkOut)
+{
+    const DWORD chunkSize = 0x100;
+    BYTE* chunk = NULL;
+    BYTE* dat = MakeDatWithGroupChunk(chunkId, chunkSize, &chunk);
+    ZeroMemory(chunk + 0x90, chunkSize - 0x90);
+    *(WORD*)(chunk + 0x76) = 59;
+    chunk[0x78] = 0;
+    chunk[0x79] = 0;
+    *(DWORD*)(chunk + 0x80) = 0x90;  // list1 terminator
+    *(DWORD*)(chunk + 0x84) = 0x94;  // list2
+    *(DWORD*)(chunk + 0x88) = 0xF0;  // list3 terminator
+    *(DWORD*)(chunk + 0x8C) = 0xF4;  // list4 terminator
+
+    BYTE* r = chunk + 0x94;          // type 1 (48 bytes)
+    r[0] = 1; r[1] = 12;
+    memcpy(r + 0x0C, &elemId, 4);
+    *(DWORD*)(r + 4) = 0x01000000u;
+    *(float*)(r + 0x14) = 1.5f;
+    r[0x20] = 0;
+    r[0x21] = 0x24;
+    *(WORD*)(r + 0x22) = 120;
+
+    BYTE* s = chunk + 0xC4;          // 0x3A (40 bytes)
+    s[0] = 0x3A; s[1] = 10;
+    *(float*)(s + 4)  = 1.0f;
+    *(float*)(s + 8)  = 2.0f;
+    *(float*)(s + 12) = 3.0f;
+    *(DWORD*)(s + 0x14) = 0x00250021u;
+    *(DWORD*)(s + 0x18) = 0x80550d21u;
+    *(DWORD*)(s + 0x1C) = 0x00000000u;
+    s[0x24] = 0x14;                  // 20 sides
+    // list2 terminator at 0xEC is already zeroed.
+    if (chunkOut) *chunkOut = chunk;
+    return dat;
+}
+
+static bool TestLoadGroupRing()
+{
+    const DWORD id = 0x31727067u; // 'grp1'
+    BYTE* chunk = NULL;
+    BYTE* dat = MakeRingDat(id, 0x676E6972u /* 'ring' */, &chunk);
+    FFXIFile file;
+    file.pdat = dat;
+    file.dwSize = 16 + 0x100;
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    BOOL ok = LoadEffectGroup(&g, &file, (int)id);
+    bool pass = (ok == TRUE && g.element != NULL);
+    EffectElementRing* ring = pass ? dynamic_cast<EffectElementRing*>(g.element) : NULL;
+    if (pass && !ring) pass = false;
+    if (pass) {
+        if (ring->m_sides != 0x14) pass = false;
+        if (!Approx(ring->m_radius[0], 1.0f) || !Approx(ring->m_radius[1], 2.0f) ||
+            !Approx(ring->m_radius[2], 3.0f)) pass = false;
+        if (ring->m_ringColor[0] != 0x00210025u) pass = false;
+        if (ring->m_ringColor[1] != 0x80210D55u) pass = false;
+        if (ring->m_sourceFile != &file) pass = false;
+    }
+    FreeGroupData(&g);
+
+    // kind 0x24 with a non-'ring' id creates no element.
+    BYTE* dat2 = MakeRingDat(id, 0x78787878u /* 'xxxx' */, &chunk);
+    file.pdat = dat2;
+    file.dwSize = 16 + 0x100;
+    ZeroMemory(&g, sizeof(g));
+    ok = LoadEffectGroup(&g, &file, (int)id);
+    if (ok != TRUE || g.element != NULL) pass = false;
+    FreeGroupData(&g);
+
+    file.pdat = NULL; file.dwSize = 0;
+    delete[] dat;
+    delete[] dat2;
     return pass;
 }
 
@@ -1737,6 +1944,257 @@ static bool TestUpdateEffectFrameTimeline()
     return pass;
 }
 
+// Synthetic DAT with several chunks back to back (root next=1). Each chunk's
+// size must be a multiple of 16.
+static BYTE* MakeDatWithChunks(const DWORD* ids, const int* types,
+                               const DWORD* sizes, int count)
+{
+    DWORD total = 16;
+    for (int i = 0; i < count; i++) total += sizes[i];
+    BYTE* buf = new BYTE[total];
+    ZeroMemory(buf, total);
+    *(DWORD*)(buf + 0) = 0x746F6F72u;        // 'root'
+    *(DWORD*)(buf + 4) = 1u | (1u << 7);     // root: type 1, next 1
+    DWORD off = 16;
+    for (int i = 0; i < count; i++) {
+        BYTE* c = buf + off;
+        *(DWORD*)(c + 0) = ids[i];
+        *(DWORD*)(c + 4) = (DWORD)types[i] | ((sizes[i] / 16) << 7);
+        off += sizes[i];
+    }
+    return buf;
+}
+
+// Minimal type-5 group chunk body: list2 = one type 1 record (kind nulp).
+static void InitSimpleGroupChunk(BYTE* chunk, DWORD chunkSize, DWORD chunkId)
+{
+    ZeroMemory(chunk + 0x90, chunkSize - 0x90);
+    *(DWORD*)(chunk + 0) = chunkId;
+    *(WORD*)(chunk + 0x76) = 59;     // spawnPeriod = 1.0s
+    chunk[0x78] = 0;                 // spawnCount = 1
+    chunk[0x79] = 0;
+    *(DWORD*)(chunk + 0x80) = 0x90;  // list1 terminator (zeroed payload start)
+    *(DWORD*)(chunk + 0x84) = 0x94;  // list2 type 1 record
+    *(DWORD*)(chunk + 0x88) = 0xBC;  // list3 terminator
+    *(DWORD*)(chunk + 0x8C) = 0xC0;  // list4 terminator
+    BYTE* rec = chunk + 0x94;
+    rec[0] = 1;
+    rec[1] = 9;                      // 36 bytes
+    memcpy(rec + 0x0C, "nulp", 4);
+    rec[0x20] = 0;                   // extraBytes
+    rec[0x21] = 0x57;                // kind nulp (no element)
+    *(WORD*)(rec + 0x22) = 120;      // lifetime 2.0s
+}
+
+// Minimal type-7 sub-schedule chunk: main header with an empty timeline at
+// chunk+0x30 (op 0 terminator).
+static void InitEmptyTimelineChunk(BYTE* chunk, DWORD chunkId)
+{
+    ZeroMemory(chunk + 0x10, 0xF0); // keep id/flags set by MakeDatWithChunks
+    *(DWORD*)(chunk + 0) = chunkId;
+    *(DWORD*)(chunk + 0x24) = 0x30;  // timeline offset
+    *(DWORD*)(chunk + 0x2C) = 0;     // duration frames
+    // chunk+0x30 is op 0 terminator (zeroed)
+}
+
+// Timeline op 0x3F '?' (AltanaView FUN_004103d0, branch at 0x410575):
+// behaves like 0x02 but takes the group ID from rec+0x10 (the two-ID payload
+// has an unused old ID at rec+8). Verify the created group matches 0x02.
+static bool TestTimeline0x3fGroup()
+{
+    const DWORD grp1 = 0x31707267u; // 'grp1'
+    const DWORD grp2 = 0x32707267u; // 'grp2'
+    DWORD ids[2] = { grp1, grp2 };
+    int types[2] = { 5, 5 };
+    DWORD sizes[2] = { 0x100, 0x100 };
+    BYTE* dat = MakeDatWithChunks(ids, types, sizes, 2);
+    InitSimpleGroupChunk(dat + 16, 0x100, grp1);
+    InitSimpleGroupChunk(dat + 16 + 0x100, 0x100, grp2);
+    FFXIFile file;
+    file.pdat = dat;
+    file.dwSize = 16 + 0x200;
+
+    // 0x02 reference: single ID at rec+8 creates grp2.
+    BYTE tl02[32];
+    ZeroMemory(tl02, sizeof(tl02));
+    tl02[0] = 0x02; tl02[1] = 4; *(WORD*)(tl02 + 4) = 0; *(WORD*)(tl02 + 6) = 60;
+    *(DWORD*)(tl02 + 8) = grp2;
+    Effect e02;
+    ZeroMemory(&e02, sizeof(e02));
+    e02.mainChunk = dat + 16;
+    e02.timeline = tl02;
+    e02.file = &file;
+
+    // 0x3F: rec+8 = grp1 (old ID, ignored), rec+0x10 = grp2 (created).
+    BYTE tl3f[40];
+    ZeroMemory(tl3f, sizeof(tl3f));
+    tl3f[0] = 0x3F; tl3f[1] = 7; *(WORD*)(tl3f + 4) = 0; *(WORD*)(tl3f + 6) = 60;
+    *(DWORD*)(tl3f + 8) = grp1;
+    *(DWORD*)(tl3f + 0x10) = grp2;
+    Effect e3f;
+    ZeroMemory(&e3f, sizeof(e3f));
+    e3f.mainChunk = dat + 16;
+    e3f.timeline = tl3f;
+    e3f.file = &file;
+
+    bool pass = true;
+    if (UpdateEffectFrame(&e02) != TRUE || UpdateEffectFrame(&e3f) != TRUE) pass = false;
+    if (e02.groupCount != 1 || e3f.groupCount != 1) pass = false;
+    if (e02.groupCount == 1 && e3f.groupCount == 1) {
+        EffectGroup* a = e02.groups[0];
+        EffectGroup* b = e3f.groups[0];
+        if (!a || !b) {
+            pass = false;
+        } else {
+            if (b->id != grp2) pass = false;                  // rec+0x10 used
+            if (b->chunk != dat + 16 + 0x100) pass = false;   // grp2 chunk
+            if (!Approx(b->durationSec, a->durationSec)) pass = false;
+            if (!Approx(b->spawnPeriodSec, a->spawnPeriodSec)) pass = false;
+            if (b->spawnCount != a->spawnCount) pass = false;
+        }
+    }
+    if (e3f.timeline != tl3f + 28) pass = false;
+    if (*e3f.timeline != 0) pass = false;
+    if (e3f.frame != 1) pass = false;
+
+    FreeEffect(&e02);
+    FreeEffect(&e3f);
+    file.pdat = NULL; file.dwSize = 0;
+    delete[] dat;
+    return pass;
+}
+
+// Timeline op 0x3B ';' (AltanaView FUN_004103d0, branch at 0x410719):
+// creates a sub-schedule from a type-7 chunk (FUN_00410350) using the common
+// context, catch-up updates it, then sets done (+0x20), ending the current
+// timeline. The 0x02 after 0x3B must not run; the 0x02 before it did.
+static bool TestTimeline0x3bTerminates()
+{
+    const DWORD grp1 = 0x31707267u; // 'grp1'
+    const DWORD sub1 = 0x31627573u; // 'sub1'
+    const DWORD grp2 = 0x32707267u; // 'grp2'
+    DWORD ids[3] = { grp1, sub1, grp2 };
+    int types[3] = { 5, 7, 5 };
+    DWORD sizes[3] = { 0x100, 0x100, 0x100 };
+    BYTE* dat = MakeDatWithChunks(ids, types, sizes, 3);
+    InitSimpleGroupChunk(dat + 16, 0x100, grp1);
+    InitEmptyTimelineChunk(dat + 16 + 0x100, sub1);
+    InitSimpleGroupChunk(dat + 16 + 0x200, 0x100, grp2);
+    FFXIFile file;
+    file.pdat = dat;
+    file.dwSize = 16 + 0x300;
+
+    BYTE timeline[64];
+    ZeroMemory(timeline, sizeof(timeline));
+    BYTE* r0 = timeline;        // 0x02 create grp1
+    r0[0] = 0x02; r0[1] = 4; *(WORD*)(r0 + 4) = 0; *(WORD*)(r0 + 6) = 60;
+    *(DWORD*)(r0 + 8) = grp1;
+    BYTE* r1 = timeline + 16;   // 0x3B spawn sub1 then terminate
+    r1[0] = 0x3B; r1[1] = 4; *(WORD*)(r1 + 4) = 0; *(WORD*)(r1 + 6) = 0;
+    *(DWORD*)(r1 + 8) = sub1;
+    BYTE* r2 = timeline + 32;   // 0x02 create grp2 (must not be processed)
+    r2[0] = 0x02; r2[1] = 4; *(WORD*)(r2 + 4) = 0; *(WORD*)(r2 + 6) = 60;
+    *(DWORD*)(r2 + 8) = grp2;
+    BYTE* r3 = timeline + 48;   // terminator
+    r3[0] = 0;
+
+    Effect e;
+    ZeroMemory(&e, sizeof(e));
+    e.mainChunk = dat + 16;
+    e.timeline = timeline;
+    e.eventTime = 0;
+    e.frame = 0;
+    e.file = &file;
+
+    bool pass = true;
+    if (UpdateEffectFrame(&e) != TRUE) pass = false;
+    if (e.groupCount != 1) pass = false;
+    if (e.subCount != 1) pass = false;
+    if (e.groupCount == 1 && e.groups[0]) {
+        if (e.groups[0]->id != grp1) pass = false; // grp2 was not created
+    } else {
+        pass = false;
+    }
+    if (e.subCount == 1 && e.subEffects[0]) {
+        if (e.subEffects[0]->mainChunk != dat + 16 + 0x100) pass = false;
+        if (e.subEffects[0]->file != &file) pass = false;
+    } else {
+        pass = false;
+    }
+    if (e.timeline != r3) pass = false;
+    if (*e.timeline != 0) pass = false;
+    if (e.eventTime != 0) pass = false;
+    if (e.frame != 1) pass = false;
+
+    // Terminated timeline stays terminated even if time is rewound.
+    e.frame = 0;
+    e.eventTime = 0;
+    if (UpdateEffectFrame(&e) != TRUE) pass = false;
+    if (e.groupCount != 1 || e.subCount != 1) pass = false;
+    if (e.timeline != r3) pass = false;
+
+    FreeEffect(&e);
+    file.pdat = NULL; file.dwSize = 0;
+    delete[] dat;
+    return pass;
+}
+
+// Timeline op 0x57 'W': resolves a type-7 reference and spawns a sub-schedule
+// without terminating the timeline. Timeline op 0x05: a 40-byte world action
+// record (FUN_0040ab60 -> type 0x2b animation objects) that is skipped with a
+// one-time log while time still advances normally.
+static bool TestTimeline0x57And0x05()
+{
+    const DWORD grp1 = 0x31707267u; // 'grp1'
+    const DWORD sub1 = 0x31627573u; // 'sub1'
+    DWORD ids[2] = { grp1, sub1 };
+    int types[2] = { 5, 7 };
+    DWORD sizes[2] = { 0x100, 0x100 };
+    BYTE* dat = MakeDatWithChunks(ids, types, sizes, 2);
+    InitSimpleGroupChunk(dat + 16, 0x100, grp1);
+    InitEmptyTimelineChunk(dat + 16 + 0x100, sub1);
+    FFXIFile file;
+    file.pdat = dat;
+    file.dwSize = 16 + 0x200;
+
+    BYTE timeline[96];
+    ZeroMemory(timeline, sizeof(timeline));
+    BYTE* r0 = timeline;        // 0x57 spawn sub1, continue
+    r0[0] = 0x57; r0[1] = 4; *(WORD*)(r0 + 4) = 0; *(WORD*)(r0 + 6) = 0;
+    *(DWORD*)(r0 + 8) = sub1;
+    BYTE* r1 = timeline + 16;   // 0x05 world action, skipped
+    r1[0] = 0x05; r1[1] = 10; *(WORD*)(r1 + 4) = 0; *(WORD*)(r1 + 6) = 60;
+    memcpy(r1 + 8, "ws0?", 4);
+    r1[0x1e] = 1;
+    BYTE* r2 = timeline + 56;   // 0x02 create grp1 (still processed)
+    r2[0] = 0x02; r2[1] = 4; *(WORD*)(r2 + 4) = 0; *(WORD*)(r2 + 6) = 60;
+    *(DWORD*)(r2 + 8) = grp1;
+    BYTE* r3 = timeline + 72;   // terminator
+    r3[0] = 0;
+
+    Effect e;
+    ZeroMemory(&e, sizeof(e));
+    e.mainChunk = dat + 16;
+    e.timeline = timeline;
+    e.eventTime = 0;
+    e.frame = 0;
+    e.file = &file;
+
+    bool pass = true;
+    if (UpdateEffectFrame(&e) != TRUE) pass = false;
+    if (e.subCount != 1) pass = false;
+    if (e.subCount == 1 && e.subEffects[0] && e.subEffects[0]->mainChunk != dat + 16 + 0x100) pass = false;
+    if (e.groupCount != 1) pass = false;
+    if (e.timeline != r3) pass = false;
+    if (e.eventTime != 0) pass = false;
+    if (e.frame != 1) pass = false;
+
+    FreeEffect(&e);
+    file.pdat = NULL; file.dwSize = 0;
+    delete[] dat;
+    return pass;
+}
+
 static void RunTest(const char* name, bool (*fn)())
 {
     bool ok = fn();
@@ -1750,11 +2208,15 @@ int main()
     RunTest("test_eval_keyframe", TestEvalKeyframe);
     RunTest("test_color", TestColor);
     RunTest("test_override_color_helpers", TestOverrideColorHelpers);
+    RunTest("test_ring_color_math", TestRingColorMath);
+    RunTest("test_ring_command", TestRingCommand);
+    RunTest("test_ring_vertices", TestRingVertices);
     RunTest("test_find_chunk_fallback", TestFindChunkFallback);
     RunTest("test_element_source_file", TestElementSourceFile);
     RunTest("test_remap_payload", TestRemapPayload);
     RunTest("test_load_group_basic", TestLoadGroupBasic);
     RunTest("test_load_group_malformed", TestLoadGroupMalformed);
+    RunTest("test_load_group_ring", TestLoadGroupRing);
     RunTest("test_spawn_channel_init", TestSpawnChannelInit);
     RunTest("test_spawn_cap", TestSpawnCap);
     RunTest("test_spawn_keyframe_bind", TestSpawnKeyframeBind);
@@ -1782,6 +2244,9 @@ int main()
     RunTest("test_spawn_0x3C_child_update", TestSpawn0x3CChildUpdate);
     RunTest("test_group_update_transform_init", TestGroupUpdateTransformInit);
     RunTest("test_update_effect_frame_timeline", TestUpdateEffectFrameTimeline);
+    RunTest("test_timeline_0x3f_group", TestTimeline0x3fGroup);
+    RunTest("test_timeline_0x3b_terminates", TestTimeline0x3bTerminates);
+    RunTest("test_timeline_0x57_and_0x05", TestTimeline0x57And0x05);
     if (g_failures > 0) {
         printf("%d test(s) FAILED\n", g_failures);
         return 1;

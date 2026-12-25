@@ -308,11 +308,22 @@ static void ResolveType1(EffectGroup* g, BYTE* rec, int len)
     case 0x1D: elemType = 0x25; break;
     case 0x3D: return;           // sound: handled by CreateEffectGroup
     case 0x22: return;           // 'dist': no element object
-    case 0x24: {                 // 'ring': dedicated element added in Task 8
+    case 0x24: {                 // AltanaView FUN_0040d790: id 'ring' + kind 0x24
+        if (elemId == 0x676E6972u /* 'ring' */) {
+            // Dedicated 0x24-byte object (vtable 0x451e5c), constructed with
+            // sides=8 and configured later by list2 0x3A (FUN_0040d0f0).
+            // It is not backed by an element chunk.
+            EffectElement* el = new EffectElementRing();
+            el->SetSourceFile(g->file);
+            el->Setup(NULL);
+            g->element = el;
+            return;
+        }
         static bool loggedRing = false;
         if (!loggedRing) {
             loggedRing = true;
-            LogAppend("%4.4s:[2] type01 kind24 (ring) not implemented yet\r\n", (char*)g->chunk);
+            LogAppend("%4.4s:[2] type01 kind24 id %4.4s unsupported\r\n",
+                      (char*)g->chunk, (char*)&elemId);
         }
         return;
     }
@@ -386,6 +397,15 @@ static void ResolveList2Record(EffectGroup* g, BYTE* rec, int len)
         }
         if (tex) g->overrideTex = tex;
         else LogAppend("%4.4s:[2] type55 texture %4.4s could not be registered\r\n", (char*)g->chunk, (char*)&id);
+        break;
+    }
+    case 0x3A: {
+        // AltanaView FUN_0040d790 (0x40db15): element vtable+4 with rec+4
+        // pushed as the argument (ring: FUN_0040d0f0; ElementA/B/C: empty
+        // FUN_00428130). Palladium skips the call when no element exists.
+        if (g->element && RecField(rec, len, 4, 0x21)) {
+            g->element->ElementCommand((DWORD)(UINT_PTR)(rec + 4));
+        }
         break;
     }
     case 0x44:

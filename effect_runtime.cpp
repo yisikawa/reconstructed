@@ -916,6 +916,24 @@ void GroupUpdate(EffectGroup* g, float dt)
     }
 }
 
+// Create a sub-schedule from a type-7 chunk id (AltanaView FUN_00410350).
+// Returns NULL when the id cannot be resolved in the loaded contexts (the
+// current DAT, then the shared DAT). Used by timeline 0x3B and 0x57, which
+// need to know whether a sub-schedule was actually created.
+static Effect* SpawnSubSchedule(Effect* e, DWORD id)
+{
+    if (!e || e->subCount >= MAX_EFFECT_CHILDREN) return NULL;
+    FFXIFile* used = NULL;
+    DATHEAD* chunk = FindChunkFallback(e->file, id, 7, &used);
+    if (!chunk) return NULL;
+    Effect* sub = new Effect();
+    ZeroMemory(sub, sizeof(Effect));
+    sub->file = used ? used : e->file;
+    SetupMainChunk(sub, (BYTE*)chunk);
+    e->subEffects[e->subCount++] = sub;
+    return sub;
+}
+
 // Timeline processing + group/sub-effect/sound updates (design §5.9,
 // AltanaView FUN_004103d0 equivalent).
 BOOL UpdateEffectFrame(Effect* e)
@@ -978,9 +996,90 @@ BOOL UpdateEffectFrame(Effect* e)
                     next = TimelineSkipToEnd(rec);
                     stopTimeline = true;
                     break;
+                case 0x3F: {
+                    // '?' (AltanaView branch 0x410575): same as 0x02 but the
+                    // group id is at rec+0x10 (two-ID payload: rec+8 holds the
+                    // old group id, which AltanaView ignores).
+                    if (RecLen(rec) >= 0x14) {
+                        int before = e->groupCount;
+                        CreateEffectGroup(e, (int)arg, *(int*)(rec + 0x10));
+                        if (e->groupCount > before) {
+                            EffectGroup* g = e->groups[e->groupCount - 1];
+                            int catchup = e->frame - eventTimeAtRec;
+                            if (g && catchup > 0)
+                                GroupUpdate(g, (float)catchup / 60.0f);
+                        }
+                    } else {
+                        static bool logged3f = false;
+                        if (!logged3f) {
+                            logged3f = true;
+                            LogAppend("%4.4s: timeline op 3F record too short\r\n", (char*)e->mainChunk);
+                        }
+                    }
+                    next = TimelineNext(rec);
+                    break;
+                }
+                case 0x3B: {
+                    // ';' (AltanaView branch 0x410719): create a sub-schedule
+                    // (FUN_00410350, source = common file context), catch-up
+                    // update it, then set done (+0x20) / remaining = 0 and
+                    // stop the current timeline. Only terminate on success.
+                    DWORD id = RecLen(rec) >= 0x0c ? *(DWORD*)(rec + 8) : 0;
+                    Effect* sub = SpawnSubSchedule(e, id);
+                    if (sub) {
+                        UpdateEffectFrame(sub);
+                        next = TimelineSkipToEnd(rec);
+                        stopTimeline = true;
+                    } else {
+                        static bool logged3b = false;
+                        if (!logged3b) {
+                            logged3b = true;
+                            LogAppend("%4.4s: timeline op 3B sub-schedule %4.4s not found\r\n",
+                                      (char*)e->mainChunk, (char*)&id);
+                        }
+                        next = TimelineNext(rec);
+                    }
+                    break;
+                }
+                case 0x57: {
+                    // 'W' (AltanaView branch 0x4108b1): FUN_0040a830 resolves
+                    // a type-7 chunk across the world list of loaded file
+                    // contexts, then FUN_00410350 spawns a sub-schedule from
+                    // it. Standalone Palladium's loaded contexts are the
+                    // current DAT and the shared DAT.
+                    DWORD id = RecLen(rec) >= 0x0c ? *(DWORD*)(rec + 8) : 0;
+                    Effect* sub = SpawnSubSchedule(e, id);
+                    if (sub) {
+                        UpdateEffectFrame(sub);
+                    } else {
+                        static bool logged57 = false;
+                        if (!logged57) {
+                            logged57 = true;
+                            LogAppend("%4.4s: timeline op 57 reference %4.4s unresolved\r\n",
+                                      (char*)e->mainChunk, (char*)&id);
+                        }
+                    }
+                    next = TimelineNext(rec);
+                    break;
+                }
+                case 0x05: {
+                    // FUN_0040ab60 -> FUN_0040afe0/FUN_00409060: looks up
+                    // 3-char named type-0x2b chunks (e.g. 'ws0?', 'ma0?')
+                    // and starts animation objects in world/environment
+                    // manager slots (world+0x2c, world+0xd5/+0xd9). Palladium
+                    // has no world/environment renderer; only time advances.
+                    static bool logged05 = false;
+                    if (!logged05) {
+                        logged05 = true;
+                        DWORD id = RecLen(rec) >= 0x0c ? *(DWORD*)(rec + 8) : 0;
+                        LogAppend("%4.4s: timeline op 05 world action %4.4s unsupported, skipped\r\n",
+                                  (char*)e->mainChunk, (char*)&id);
+                    }
+                    next = TimelineNext(rec);
+                    break;
+                }
                 default:
-                    // 0x3F / 0x3B / 0x57 / 0x05 are implemented in Task 8;
-                    // for now only this record's delta time is applied.
+                    // Unhandled ops: only this record's delta time is applied.
                     next = TimelineNext(rec);
                     break;
                 }
