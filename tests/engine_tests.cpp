@@ -863,6 +863,357 @@ static bool TestSpawn4FClamped()
     return pass;
 }
 
+// -----------------------------------------------------------------------------
+// Task 5: ParticleFrameUpdate (list3 per-frame channel updates)
+// -----------------------------------------------------------------------------
+// Initialize a hand-built group whose list3 points at `payload` and whose
+// particle matrix inherits an identity group transform.
+static void InitUpdateGroup(EffectGroup& g, BYTE* payload, int payloadSize,
+                            int extraBytes, BYTE* particles, int stride)
+{
+    ZeroMemory(&g, sizeof(g));
+    g.list[2] = payload;
+    g.payloadCopy = payload;
+    g.payloadSize = payloadSize;
+    g.extraBytes = extraBytes;
+    g.particleStride = stride;
+    g.particleCap = 1;
+    g.particleBytes = stride;
+    g.particles = particles;
+    for (int i = 0; i < 4; i++) g.transform[i * 5] = 1.0f;
+}
+
+// 0x02/0x05/0x08 add channel vector * dt to pos/rot/scale; the matrix is
+// rebuilt from the resulting pos/rot/scale.
+static bool TestUpdateList3Vector()
+{
+    BYTE payload[16];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x02, 2, 4);
+    MakeList2Rec(payload + 4, 0x05, 2, 4);
+    MakeList2Rec(payload + 8, 0x08, 2, 4);
+    // terminator at +12
+
+    const int stride = PARTICLE_BASE_BYTES + 0x20;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    InitUpdateGroup(g, payload, sizeof(payload), 0x20, particles, stride);
+    g.lifetimeSec = 1.0f;
+
+    ChanWord* w = (ChanWord*)particles;
+    w[P_DW_SCALE].f = 1.0f;
+    w[P_DW_SCALE + 1].f = 1.0f;
+    w[P_DW_SCALE + 2].f = 1.0f;
+    ChanWord* ext = ParticleExt(particles, 2);
+    ext[0].f = 1.5f;
+    ext[1].f = 0.0f;
+    ext[2].f = 0.0f;
+
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+
+    bool pass = true;
+    const float inc = 1.5f / 60.0f;
+    if (!Approx(w[P_DW_POS].f, inc)) pass = false;
+    if (!Approx(w[P_DW_POS + 1].f, 0.0f)) pass = false;
+    if (!Approx(w[P_DW_ROT].f, inc)) pass = false;
+    if (!Approx(w[P_DW_ROT + 1].f, 0.0f)) pass = false;
+    if (!Approx(w[P_DW_SCALE].f, 1.0f + inc)) pass = false;
+    if (!Approx(w[P_DW_SCALE + 1].f, 1.0f)) pass = false;
+    // the channel vector itself is only integrated into pos/rot/scale
+    if (!Approx(ext[0].f, 1.5f)) pass = false;
+    // matrix rebuilt from pos/rot/scale: translation x carries pos.x
+    if (!Approx(w[P_DW_MATRIX + 12].f, inc)) pass = false;
+    if (!Approx(w[P_DW_MATRIX + 15].f, 1.0f)) pass = false;
+    delete[] particles;
+    return pass;
+}
+
+// 0x0F-0x21 evaluate the keyframe cursor at ext[ch+1], write the result to
+// DWORD field type+0x11 and use factor pi for 0x12-0x14 (rotation).
+static bool TestUpdateKeyframeField()
+{
+    static const float kf[] = {0.0f, 0.0f, 0.5f, 10.0f, 1.0f, 20.0f};
+    BYTE payload[12];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x0F, 3, 4);
+    MakeList2Rec(payload + 4, 0x12, 3, 4);
+    // terminator at +8
+
+    const int stride = PARTICLE_BASE_BYTES + 0x20;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    InitUpdateGroup(g, payload, sizeof(payload), 0x20, particles, stride);
+    g.lifetimeSec = 2.0f;
+
+    ChanWord* w = (ChanWord*)particles;
+    w[P_DW_AGE].f = 1.0f;
+    w[P_DW_RATIO].f = 0.5f;
+    ParticleExt(particles, 4)->p = kf; // cursor at ext[ch+1], ch = 3
+
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+
+    // new ratio = (1 + 1/60) / 2 = 0.508333; linear on [(0.5,10),(1,20)]
+    const float expected = 10.0f + ((1.0f / 60.0f) / 2.0f) / 0.5f * 10.0f;
+    const float pi = 3.14159265f;
+    bool pass = true;
+    if (!Approx(w[P_DW_POS].f, expected)) pass = false;
+    if (!Approx(w[P_DW_POS + 1].f, 0.0f)) pass = false;   // not 0x10
+    if (!Approx(w[P_DW_ROT].f, expected * pi)) pass = false; // 0x12 factor pi
+    if (!Approx(w[P_DW_ROT + 1].f, 0.0f)) pass = false;  // not 0x13
+    if (ParticleExt(particles, 4)->p != kf + 2) pass = false; // cursor advanced
+    delete[] particles;
+    return pass;
+}
+
+// 0x27/0x28 add rec+4*dt to P_DW_UV U/V; 0x2C scales the channel vector by
+// recValue^(dt*60).
+static bool TestUpdateUvExp()
+{
+    BYTE payload[28];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x27, 0, 8);
+    *(float*)(payload + 4) = 0.5f;
+    MakeList2Rec(payload + 8, 0x28, 0, 8);
+    *(float*)(payload + 12) = 0.25f;
+    MakeList2Rec(payload + 16, 0x2C, 1, 8);
+    *(float*)(payload + 20) = 2.0f;
+    // terminator at +24
+
+    const int stride = PARTICLE_BASE_BYTES + 0x20;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    InitUpdateGroup(g, payload, sizeof(payload), 0x20, particles, stride);
+    g.lifetimeSec = 1.0f;
+
+    ChanWord* w = (ChanWord*)particles;
+    ChanWord* ext = ParticleExt(particles, 1);
+    ext[0].f = 3.0f;
+    ext[1].f = 4.0f;
+    ext[2].f = 5.0f;
+
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+
+    bool pass = true;
+    if (!Approx(w[P_DW_UV].f, 0.5f / 60.0f)) pass = false;
+    if (!Approx(w[P_DW_UV + 1].f, 0.25f / 60.0f)) pass = false;
+    // dt*60 = 1 -> factor 2^1 = 2
+    if (!Approx(ext[0].f, 6.0f)) pass = false;
+    if (!Approx(ext[1].f, 8.0f)) pass = false;
+    if (!Approx(ext[2].f, 10.0f)) pass = false;
+    if (!Approx(ParticleExt(particles, 0)[0].f, 0.0f)) pass = false;
+    delete[] particles;
+    return pass;
+}
+
+// age += dt; ratio = clamp(age / lifetimeSec, 0, 1); lifetimeSec <= 0 must
+// not divide by zero.
+static bool TestUpdateLifetime()
+{
+    BYTE payload[4];
+    ZeroMemory(payload, sizeof(payload)); // terminator only
+    const int stride = PARTICLE_BASE_BYTES;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    InitUpdateGroup(g, payload, sizeof(payload), 0, particles, stride);
+    g.lifetimeSec = 2.0f;
+
+    ChanWord* w = (ChanWord*)particles;
+    w[P_DW_AGE].f = 0.5f;
+    ParticleFrameUpdate(&g, particles, 0.25f);
+
+    bool pass = true;
+    if (!Approx(w[P_DW_AGE].f, 0.75f)) pass = false;
+    if (!Approx(w[P_DW_RATIO].f, 0.375f)) pass = false;
+
+    w[P_DW_AGE].f = 1.9f;
+    w[P_DW_RATIO].f = 0.95f;
+    ParticleFrameUpdate(&g, particles, 0.5f);
+    if (!Approx(w[P_DW_AGE].f, 2.4f)) pass = false;
+    if (!Approx(w[P_DW_RATIO].f, 1.0f)) pass = false; // clamped
+
+    g.lifetimeSec = 0.0f;
+    w[P_DW_AGE].f = 0.0f;
+    w[P_DW_RATIO].f = 0.0f;
+    ParticleFrameUpdate(&g, particles, 0.1f);
+    if (!Approx(w[P_DW_AGE].f, 0.1f)) pass = false;
+    if (!Approx(w[P_DW_RATIO].f, 1.0f)) pass = false;
+    delete[] particles;
+    return pass;
+}
+
+// 0x03/0x06/0x09 add rec+4/+8/+12 * dt to the channel vector.
+static bool TestUpdateList3Accel()
+{
+    BYTE payload[52];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x03, 0, 16);
+    *(float*)(payload + 4) = 60.0f;
+    *(float*)(payload + 8) = 120.0f;
+    *(float*)(payload + 12) = -60.0f;
+    MakeList2Rec(payload + 16, 0x06, 4, 16);
+    *(float*)(payload + 20) = 60.0f;
+    *(float*)(payload + 24) = 120.0f;
+    *(float*)(payload + 28) = -60.0f;
+    MakeList2Rec(payload + 32, 0x09, 8, 16);
+    *(float*)(payload + 36) = 60.0f;
+    *(float*)(payload + 40) = 120.0f;
+    *(float*)(payload + 44) = -60.0f;
+    // terminator at +48
+
+    const int stride = PARTICLE_BASE_BYTES + 0x40;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    InitUpdateGroup(g, payload, sizeof(payload), 0x40, particles, stride);
+    g.lifetimeSec = 1.0f;
+
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+
+    bool pass = true;
+    const int chans[3] = {0, 4, 8};
+    for (int c = 0; c < 3; c++) {
+        ChanWord* ext = ParticleExt(particles, chans[c]);
+        if (!Approx(ext[0].f, 1.0f)) pass = false;
+        if (!Approx(ext[1].f, 2.0f)) pass = false;
+        if (!Approx(ext[2].f, -1.0f)) pass = false;
+    }
+    ChanWord* w = (ChanWord*)particles;
+    if (!Approx(w[P_DW_POS].f, 0.0f)) pass = false; // accel does not move pos directly
+    delete[] particles;
+    return pass;
+}
+
+// 0x35-0x37 evaluate keyframes into P_DW_TEXPARAM[0..2] (field type+2).
+static bool TestUpdateTexParamKeyframe()
+{
+    static const float kf[] = {0.0f, 0.0f, 1.0f, 1.0f};
+    BYTE payload[16];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x35, 5, 4);
+    MakeList2Rec(payload + 4, 0x36, 5, 4);
+    MakeList2Rec(payload + 8, 0x37, 5, 4);
+    // terminator at +12
+
+    const int stride = PARTICLE_BASE_BYTES + 0x20;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    InitUpdateGroup(g, payload, sizeof(payload), 0x20, particles, stride);
+    g.lifetimeSec = 2.0f;
+
+    ChanWord* w = (ChanWord*)particles;
+    w[P_DW_AGE].f = 1.0f;
+    w[P_DW_RATIO].f = 0.5f;
+    ParticleExt(particles, 6)->p = kf; // cursor at ext[ch+1], ch = 5
+
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+
+    const float expected = (1.0f + 1.0f / 60.0f) / 2.0f;
+    bool pass = true;
+    for (int i = 0; i < 3; i++)
+        if (!Approx(w[P_DW_TEXPARAM + i].f, expected)) pass = false;
+    if (!Approx(w[P_DW_TEXCOLOR].f, 0.0f)) pass = false;
+    delete[] particles;
+    return pass;
+}
+
+// 0x25 copies the particle state to the channel's child group; 0x33/0x46
+// synchronize the child transform when the channel pointer is in children[].
+static bool TestUpdateChildLinks()
+{
+    BYTE payload[16];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x33, 3, 4);
+    MakeList2Rec(payload + 4, 0x25, 1, 4);
+    MakeList2Rec(payload + 8, 0x46, 4, 4);
+    // terminator at +12
+
+    const int stride = PARTICLE_BASE_BYTES + 0x20;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    InitUpdateGroup(g, payload, sizeof(payload), 0x20, particles, stride);
+    g.lifetimeSec = 1.0f;
+    g.groupFlags = 0x00800000u; // particle-only matrix
+
+    EffectGroup child, other;
+    ZeroMemory(&child, sizeof(child));
+    ZeroMemory(&other, sizeof(other));
+    g.children[0] = &child;
+    g.childCount = 1;
+
+    ChanWord* w = (ChanWord*)particles;
+    w[P_DW_POS].f = 5.0f;
+    w[P_DW_SCALE].f = 1.0f;
+    w[P_DW_SCALE + 1].f = 1.0f;
+    w[P_DW_SCALE + 2].f = 1.0f;
+    ParticleExt(particles, 1)->p = &child;
+    ParticleExt(particles, 3)->p = &child;
+    ParticleExt(particles, 4)->p = &other;
+
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+
+    bool pass = true;
+    if (memcmp(child.particleState, particles, PARTICLE_BASE_BYTES) != 0) pass = false;
+    if (!child.hasParticleState) pass = false;
+    // particle matrix translation x == pos.x
+    if (!Approx(child.transform[12], 5.0f)) pass = false;
+    if (!Approx(child.transform[13], 0.0f)) pass = false;
+    if (!Approx(child.transform[14], 0.0f)) pass = false;
+    if (!Approx(child.transform[15], 1.0f)) pass = false;
+    // a pointer that is not one of g.children is ignored
+    for (int i = 0; i < 16; i++)
+        if (other.transform[i] != 0.0f) pass = false;
+    if (other.hasParticleState) pass = false;
+    delete[] particles;
+    return pass;
+}
+
+// BuildParticleMatrix prepends g->transform unless groupFlags has 0x00800000.
+static bool TestUpdateMatrixInherit()
+{
+    BYTE payload[4];
+    ZeroMemory(payload, sizeof(payload)); // terminator only
+    const int stride = PARTICLE_BASE_BYTES;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+
+    EffectGroup g;
+    InitUpdateGroup(g, payload, sizeof(payload), 0, particles, stride);
+    g.lifetimeSec = 1.0f;
+    // group transform: translation (10,0,0)
+    ZeroMemory(g.transform, sizeof(g.transform));
+    g.transform[0] = g.transform[5] = g.transform[10] = g.transform[15] = 1.0f;
+    g.transform[12] = 10.0f;
+
+    ChanWord* w = (ChanWord*)particles;
+    w[P_DW_POS].f = 5.0f;
+    w[P_DW_SCALE].f = 1.0f;
+    w[P_DW_SCALE + 1].f = 1.0f;
+    w[P_DW_SCALE + 2].f = 1.0f;
+
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+    bool pass = true;
+    if (!Approx(w[P_DW_MATRIX + 12].f, 15.0f)) pass = false;
+
+    g.groupFlags = 0x00800000u; // disable inheritance
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+    if (!Approx(w[P_DW_MATRIX + 12].f, 5.0f)) pass = false;
+    delete[] particles;
+    return pass;
+}
+
 static void RunTest(const char* name, bool (*fn)())
 {
     bool ok = fn();
@@ -891,6 +1242,14 @@ int main()
     RunTest("test_spawn_child_44_6A", TestSpawnChild44And6A);
     RunTest("test_spawn_child_invalid_channel", TestSpawnChildInvalidChannel);
     RunTest("test_spawn_4F_clamped", TestSpawn4FClamped);
+    RunTest("test_update_list3_vector", TestUpdateList3Vector);
+    RunTest("test_update_keyframe_field", TestUpdateKeyframeField);
+    RunTest("test_update_uv_exp", TestUpdateUvExp);
+    RunTest("test_update_lifetime", TestUpdateLifetime);
+    RunTest("test_update_list3_accel", TestUpdateList3Accel);
+    RunTest("test_update_texparam_keyframe", TestUpdateTexParamKeyframe);
+    RunTest("test_update_child_links", TestUpdateChildLinks);
+    RunTest("test_update_matrix_inherit", TestUpdateMatrixInherit);
     if (g_failures > 0) {
         printf("%d test(s) FAILED\n", g_failures);
         return 1;

@@ -68,12 +68,17 @@ void SyncChildTransform(EffectGroup* child, const float parentTransform[16])
     memcpy(child->transform, parentTransform, 16 * sizeof(float));
 }
 
-static bool List2Range(const EffectGroup* g, const BYTE** start, const BYTE** end)
+static bool ListRange(const EffectGroup* g, int index, const BYTE** start, const BYTE** end)
 {
-    if (!g || !g->payloadCopy || !g->list[1]) return false;
-    *start = g->list[1];
+    if (!g || !g->payloadCopy || index < 0 || index >= 4 || !g->list[index]) return false;
+    *start = g->list[index];
     *end = g->payloadCopy + g->payloadSize;
     return *start + 4 <= *end;
+}
+
+static bool List2Range(const EffectGroup* g, const BYTE** start, const BYTE** end)
+{
+    return ListRange(g, 1, start, end);
 }
 
 static bool List2HasType(const EffectGroup* g, int wanted)
@@ -530,6 +535,186 @@ void SpawnParticle(EffectGroup* g)
 
     g->particleCount++;
     g->spawnCounter++;
+}
+
+// =============================================================================
+// Per-frame particle channel updates (design §5.6, AltanaView FUN_0040f4b0)
+// =============================================================================
+
+// Build the particle's 4x4 world matrix from pos/rot/scale. The pre-Task-3
+// DrawParticleSprite order (scale -> rotY -> rotX -> rotZ -> translation) is
+// kept; when groupFlags bit 0x00800000 is clear the group transform is
+// prepended (inherited), otherwise the particle-only matrix is used.
+static void BuildParticleMatrix(EffectGroup* g, BYTE* p)
+{
+    if (!g || !p) return;
+    const float* pos = PF(p, P_DW_POS);
+    const float* rot = PF(p, P_DW_ROT);
+    const float* scl = PF(p, P_DW_SCALE);
+
+    D3DXMATRIX world, tmp;
+    D3DXMatrixIdentity(&world);
+    if ((g->groupFlags & 0x00800000u) == 0)
+        memcpy(&world, g->transform, 16 * sizeof(float));
+
+    D3DXMatrixScaling(&tmp, scl[0], scl[1], scl[2]);
+    D3DXMatrixMultiply(&world, &world, &tmp);
+    D3DXMatrixRotationY(&tmp, rot[1]);
+    D3DXMatrixMultiply(&world, &world, &tmp);
+    D3DXMatrixRotationX(&tmp, rot[0]);
+    D3DXMatrixMultiply(&world, &world, &tmp);
+    D3DXMatrixRotationZ(&tmp, rot[2]);
+    D3DXMatrixMultiply(&world, &world, &tmp);
+    D3DXMatrixTranslation(&tmp, pos[0], pos[1], pos[2]);
+    D3DXMatrixMultiply(&world, &world, &tmp);
+
+    memcpy(PF(p, P_DW_MATRIX), &world, 16 * sizeof(float));
+}
+
+static void LogUpdateUnhandled(const EffectGroup* g, int type)
+{
+    static bool logged[256];
+    if (type < 0 || type >= 256 || logged[type]) return;
+    logged[type] = true;
+    const char* name = (g && g->chunk) ? (const char*)g->chunk : "????";
+    LogAppend("%4.4s:[3] type%02X unhandled in update\r\n", name, type);
+}
+
+// Child pointers stored in particle channels are only followed when they are
+// one of this group's owned children (guards against stale/foreign pointers).
+static EffectGroup* FindChildGroup(EffectGroup* g, const void* ptr)
+{
+    if (!g || !ptr) return NULL;
+    int n = g->childCount;
+    if (n > MAX_EFFECT_CHILDREN) n = MAX_EFFECT_CHILDREN;
+    for (int i = 0; i < n; i++) {
+        if (g->children[i] == ptr) return g->children[i];
+    }
+    return NULL;
+}
+
+static void ApplyUpdateRecord(EffectGroup* g, BYTE* p, int stride,
+                              const BYTE* rec, int len,
+                              float oldRatio, float newRatio, float dt)
+{
+    int type = RecType(rec);
+    int ch = RecChannel(rec);
+
+    // 0x02 pos.x / 0x05 rot.x / 0x08 scale.x (field = type + 0x1e)
+    if (type == 0x02 || type == 0x05 || type == 0x08) {
+        if (!ChanOk(stride, ch, 3)) return;
+        ChanWord* ext = ParticleExt(p, ch);
+        float* dst = PF(p, type + 0x1e);
+        dst[0] += ext[0].f * dt;
+        dst[1] += ext[1].f * dt;
+        dst[2] += ext[2].f * dt;
+        return;
+    }
+
+    // 0x03/0x06/0x09 integrate rec+4/+8/+12 into the channel vector
+    if (type == 0x03 || type == 0x06 || type == 0x09) {
+        if (!ChanOk(stride, ch, 3)) return;
+        ChanWord* ext = ParticleExt(p, ch);
+        for (int i = 0; i < 3; i++)
+            ext[i].f += FieldF(rec, len, 4 + i * 4, 0.0f) * dt;
+        return;
+    }
+
+    // 0x0F-0x21 keyframe interpolation into field type+0x11; rotation
+    // channels 0x12-0x14 carry a pi factor, everything else 1.0.
+    if (type >= 0x0F && type <= 0x21) {
+        if (!ChanOk(stride, ch + 1, 1)) return;
+        float factor = (type >= 0x12 && type <= 0x14) ? 3.14159265f : 1.0f;
+        PF(p, type + 0x11)[0] =
+            EvalKeyframe(ParticleExt(p, ch + 1), oldRatio, newRatio, factor);
+        return;
+    }
+
+    // 0x25 copy the particle fixed state block into the channel's child group
+    if (type == 0x25) {
+        if (!ChanOk(stride, ch, 1)) return;
+        EffectGroup* child = FindChildGroup(g, ParticleExt(p, ch)->p);
+        if (child) CopyParticleStateToGroup(child, p);
+        return;
+    }
+
+    // 0x27 / 0x28 UV offset U/V += rec+4 * dt (field = type + 6)
+    if (type == 0x27 || type == 0x28) {
+        PF(p, type + 6)[0] += FieldF(rec, len, 4, 0.0f) * dt;
+        return;
+    }
+
+    // 0x2C exponential scale of the channel vector by rec+4^(dt*60)
+    if (type == 0x2C) {
+        if (!ChanOk(stride, ch, 3)) return;
+        float factor = powf(FieldF(rec, len, 4, 1.0f), dt * 60.0f);
+        ChanWord* ext = ParticleExt(p, ch);
+        ext[0].f *= factor;
+        ext[1].f *= factor;
+        ext[2].f *= factor;
+        return;
+    }
+
+    // 0x35-0x37 keyframe interpolation into P_DW_TEXPARAM[0..2] (field = type+2)
+    if (type >= 0x35 && type <= 0x37) {
+        if (!ChanOk(stride, ch + 1, 1)) return;
+        PF(p, type + 2)[0] =
+            EvalKeyframe(ParticleExt(p, ch + 1), oldRatio, newRatio, 1.0f);
+        return;
+    }
+
+    // 0x33 / 0x46 synchronize the channel's child group transform from the
+    // parent particle's matrix (AltanaView FUN_0040f8b0 equivalent).
+    if (type == 0x33 || type == 0x46) {
+        if (!ChanOk(stride, ch, 1)) return;
+        EffectGroup* child = FindChildGroup(g, ParticleExt(p, ch)->p);
+        if (child) {
+            BuildParticleMatrix(g, p);
+            SyncChildTransform(child, (const float*)PF(p, P_DW_MATRIX));
+        }
+        return;
+    }
+
+    LogUpdateUnhandled(g, type);
+}
+
+void ParticleFrameUpdate(EffectGroup* g, BYTE* p, float dt)
+{
+    if (!g || !p) return;
+    int stride = ParticleStrideOf(g);
+
+    // Lifetime ratio: old ratio is the previous frame's stored value (used by
+    // EvalKeyframe); new ratio is clamped to 0..1. A non-positive lifetime
+    // cannot be divided, so the particle is treated as fully aged.
+    float lifetime = g->lifetimeSec;
+    float oldRatio = PF(p, P_DW_RATIO)[0];
+    float age = PF(p, P_DW_AGE)[0] + dt;
+    float newRatio;
+    if (lifetime > 0.0f) {
+        newRatio = age / lifetime;
+        if (newRatio < 0.0f) newRatio = 0.0f;
+        if (newRatio > 1.0f) newRatio = 1.0f;
+    } else {
+        newRatio = 1.0f;
+    }
+    PF(p, P_DW_AGE)[0] = age;
+    PF(p, P_DW_RATIO)[0] = newRatio;
+
+    const BYTE* start = NULL;
+    const BYTE* end = NULL;
+    if (ListRange(g, 2, &start, &end)) {
+        const BYTE* rec = start;
+        while (rec + 4 <= end && RecType(rec) != 0) {
+            int len = RecLen(rec);
+            if (len <= 0 || rec + len > end) break;
+            ApplyUpdateRecord(g, p, stride, rec, len, oldRatio, newRatio, dt);
+            const BYTE* next = rec;
+            if (!AdvanceRecord(&next, start, end)) break;
+            rec = next;
+        }
+    }
+
+    BuildParticleMatrix(g, p);
 }
 
 // =============================================================================

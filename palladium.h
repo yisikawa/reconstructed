@@ -330,6 +330,7 @@ void CreateEffectGroup(Effect* e, int duration, int id);
 
 // effect_runtime
 void SpawnParticle(EffectGroup* g);
+void ParticleFrameUpdate(EffectGroup* g, BYTE* p, float dt);
 void SyncChildTransform(EffectGroup* child, const float parentTransform[16]);
 BOOL DrawEffectGroup(EffectGroup* g);
 BOOL UpdateEffectFrame(Effect* e);
