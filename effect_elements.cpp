@@ -163,17 +163,14 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
                                     IDirect3DTexture9* overrideTex,
                                     const float* texColor, const float* texParam)
 {
-    // ElementB has no vertex normals; the override pass reuses the pass-2
-    // colour/alpha formula but keeps the original geometry and UVs.
+    // AltanaView's vtable+0xc (second-pass) routines for the ElementB/ElementC
+    // types are not reverse-engineered; the 0x40bf00 TEXCOLOR/TEXPARAM formula
+    // is only verified for ElementA (type 0x1F). For B/C the override pass
+    // therefore only binds overrideTex and keeps the pass-1 colour multiply
+    // and UV offsets unchanged; revisit if the B/C second-pass code is analyzed.
+    (void)texColor;
     (void)texParam;
     if (!g_pD3DDevice || !m_chunk) return FALSE;
-
-    const bool overridePass = (overrideTex != NULL && texColor != NULL);
-    DWORD overrideColor = 0;
-    if (overridePass) {
-        float particleAlpha = (float)((colorMul >> 24) & 0xff) / 255.0f;
-        overrideColor = PackOverrideColorRGBA(texColor, particleAlpha);
-    }
 
     if (world) g_pD3DDevice->SetTransform(D3DTS_WORLD, world);
 
@@ -197,8 +194,7 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
         CopyMemory(raw, block + 4, count * 0x90);
         SimpleVertex* v = (SimpleVertex*)raw;
         for (int i = 0; i < numVerts; i++) {
-            if (overridePass) v[i].color = ApplyOverrideColor(v[i].color, overrideColor);
-            else              v[i].color = MulColor255(v[i].color, colorMul);
+            v[i].color = MulColor255(v[i].color, colorMul);
             v[i].u += uvOffU;
             v[i].v += uvOffV;
         }
@@ -238,17 +234,14 @@ BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
                                     IDirect3DTexture9* overrideTex,
                                     const float* texColor, const float* texParam)
 {
-    // ElementC has no vertex normals; the override pass reuses the pass-2
-    // colour/alpha formula but keeps the original geometry and UVs.
+    // AltanaView's vtable+0xc (second-pass) routines for the ElementB/ElementC
+    // types are not reverse-engineered; the 0x40bf00 TEXCOLOR/TEXPARAM formula
+    // is only verified for ElementA (type 0x1F). For B/C the override pass
+    // therefore only binds overrideTex and keeps the pass-1 colour multiply
+    // and UV offsets unchanged; revisit if the B/C second-pass code is analyzed.
+    (void)texColor;
     (void)texParam;
     if (!g_pD3DDevice || !m_chunk) return FALSE;
-
-    const bool overridePass = (overrideTex != NULL && texColor != NULL);
-    DWORD overrideColor = 0;
-    if (overridePass) {
-        float particleAlpha = (float)((colorMul >> 24) & 0xff) / 255.0f;
-        overrideColor = PackOverrideColorRGBA(texColor, particleAlpha);
-    }
 
     if (world) g_pD3DDevice->SetTransform(D3DTS_WORLD, world);
 
@@ -282,8 +275,7 @@ BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
         buf[i].z = a[2] + (b[2] - a[2]) * t;
         buf[i].u = m_uvs[i * 2 + 0] + uvOffU;
         buf[i].v = m_uvs[i * 2 + 1] + uvOffV;
-        if (overridePass) buf[i].color = ApplyOverrideColor(m_colors[i], overrideColor);
-        else              buf[i].color = MulColor255(m_colors[i], colorMul);
+        buf[i].color = MulColor255(m_colors[i], colorMul);
     }
 #undef IN_FILE_RANGE
     g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (int)m_triCount, buf, sizeof(SimpleVertex));
