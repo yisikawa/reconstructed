@@ -147,19 +147,32 @@ AltanaView と同じ「汎用チャンネル・プログラム」として解釈
   7. 描画・補正用の設定を list2 から取得する:
      - `0x1E`: `blendFlags = *(DWORD*)(rec+4)`
      - `0x30`: `groundValue = rec+4`
-     - `0x72`: `groundValue = rec+4 + value * 0.25`。外部値 `value` は
-       `group+8 → +0x10 → +0xc → +8 → +0x1c` の先のポインタが指す float を読む
-       （AltanaView 構造設計書 §3.1）。スタンドアロン Palladium では外部項を 0 として
-       `rec+4` のみ採用する（設計上の決定）
+     - `0x72`: `groundValue = rec+4 + (*externalValue) * 0.25`。
+       `externalValue` は AltanaView 準拠の文脈チェーン
+       `EffectGroup::runContext`（Effect）→ `Effect::transformRoot`（`+0x10`）→
+       `AltanaTransformRoot::transformContext`（`+0x0c`）→
+       `AltanaTransformContext::owner`（`+0x08`）の
+       `externalValue`（`+0x1c`）が指す float である（構造設計書 §3.8）。
+       Palladium は AltanaView 既定文脈と同等の組み込みコンテキストを接続し、
+       既定外部値 `-1.04f` を使う（Shell の `rec+4=-1.0` では `groundValue=-1.26`）。
+       スタンドアロンでも外部項を 0 にはしない。
   8. グループ変換 `group+0x60` の初期化（`FUN_0040d790` 末尾 / `FUN_0040e580`）:
      - 追従対象が NULL かつ `transformFromParent == false` のとき:
-       変換テーブルから `entry = table + index * 0x1a` と
-       `slot = [ctx+0x0c] + 0x28 + entry.byte0 * 0xa8` を求め、
+       AltanaView 準拠の文脈チェーンから
+       `entry = entries + index * 0x1a` と
+       `slot = (D3DXMATRIX*)(slotsBase + 0x28 + entry.byte0 * 0xa8)` を求め、
        `T = D3DXMatrixTranslation(entry+0x0e, entry+0x12, entry+0x16)`、
        `group+0x60 = T * slot` とする。
        `chunk+0x10 & 8 == 0` なら線形部 12 DWORD を消して対角を 1.0 にし、
        平行移動行だけ残す（bit3 は変換リセット抑止および f8b0 の粒子先頭変換乗算条件）。
        `groupFlags & 0x20000` なら `group+0x60 = 0x45d694 * group+0x60` を前乗算する。
+     - 変換テーブル・スロット列・外部値は `LoadEffect` / `SetupMainChunk` で接続する
+       組み込み AltanaView 既定コンテキスト（構造設計書 §3.8）から取得する。
+       変換テーブルの実体は AltanaView 対象文脈の type `0x29` `'tar '` チャンクで、
+       エフェクト DAT には含まれない。同じ対象文脈では全エフェクト DAT が同じ
+       テーブル・スロット・外部値を使う。
+       Shell の index 21 は `entry=(slotIndex 0, translation=(0,-0.65,0))`、
+       bit3=0 なので `group+0x60` は平行移動 `(0,-0.65,0)` になる。
      - `FUN_0040e580` は list1 `0x11`（`rec+4 != 0`）のとき、
        グループ更新のたびに同じ変換初期化を行う。
 
@@ -333,8 +346,9 @@ AltanaView と同じ「汎用チャンネル・プログラム」として解釈
   - ground 補正は `arg4 != 0` かつ `(groupFlags & 0x200000) == 0` のとき行う:
     `C = camera eye`、`P = P_world`、`len = |C - P|`、
     `g = groundValue`（group+0x1d0）、`factor = (len + g) / len`。
-    回転・スケール部と平行移動を `factor` 倍し、
-    `translation -= g * normalize(C - P)` とする。
+    `out = Scaling(factor, factor, factor) * out` を左から乗算し
+    （線形部のみ `factor` 倍、平行移動行は `P_world` のまま）、
+    その後 `translation -= g * normalize(C - P)` とする。
   - `groupFlags & 0xF == 0xD` のときは `out.translation = anchor + pos` を設定後に
     `group+0x60` を掛けて即 return する（`TransformCoord`・カメラ基底・ground 補正は通らない）。
 - **出力**: 4×4 描画行列。
@@ -457,7 +471,7 @@ AltanaView と同じ「汎用チャンネル・プログラム」として解釈
   - レコード形式と処理ループ:
     - タイムライン状態: カーソル `Effect+0x18`、残り時間 `Effect+0x1c`、
       終了フラグ `Effect+0x20`、ワールド／文脈 `Effect+0x08`、
-      現在ファイル文脈 `Effect+0x0c`。
+      現在ファイル文脈 `Effect+0x0c`、変換文脈チェーンルート `Effect+0x10`。
     - `Effect+0x20 != 0` なら即 return。
     - `Effect+0x1c -= dt` し、負の間レコードを処理する。
     - レコードヘッダ: `rec[0]` = op、`rec[1] & 0x1f` = DWORD 長、
@@ -645,8 +659,11 @@ AltanaView の解析状況と Palladium の実装・検証状況を分離して�
 構造上の未確定はなし。汎用チャンネルエフェクトエンジンに必要な AltanaView の
 構造・条件・式は本設計書と AltanaView 構造設計書で確定済み。type `0x2B` は対象外。
 カタログ件数（`0x55` 324 件、op `0x03` 13,103 件）はデータ照合の残数で、
-コード分岐の未解析ではない。残るのは `0x72` 外部値の実行時確認、
-`0xc0`/`0x40` 基底の表示上の軸符号、Shell 同刻画像など実行時値・表示の確認のみ
+コード分岐の未解析ではない。変換テーブル・スロット・`0x72` 外部値は
+エフェクト DAT ではなく AltanaView 対象文脈の type `0x29` `'tar '` チャンクから
+供給され、既定文脈の entry 21 `(0,-0.65,0)`、外部値 `-1.04f`、カバー範囲
+（index 0..49、max slotIndex 82 < count 93）を確認済み（構造設計書 §3.8）。
+残るのは `0xc0`/`0x40` 基底の表示上の軸符号、Shell 同刻画像など表示上の確認のみ
 （AltanaView 構造設計書 §7.1）。
 
 ### 8.2 Palladium 実装待ち（設計は確定済み）
@@ -654,17 +671,25 @@ AltanaView の解析状況と Palladium の実装・検証状況を分離して�
 - `groupFlags & 0xc0`、下位ニブル `0xD`、`0x4000` のビルボード／行列分岐。
 - タイムラインの catch-up（負の残り時間を渡す）。
 - ElementC の `particle[0x2F..0x32]` 重み付き補間。
-- 変換テーブル（`T * TransformSlot`、bit3、`0x20000` 前乗算）のロード処理。
+- AltanaView 準拠文脈チェーンの接続: `EffectGroup::runContext`（Effect）→
+  `Effect::transformRoot`（`+0x10`）→ `transformContext`（`+0x0c`）→
+  `owner`（`+0x08`）→ `entries`（`+0x18`）/`externalValue`（`+0x1c`）、
+  `slotsBase`（`+0x0c`）を接続し、`T * TransformSlot`、bit3、`0x20000` 前乗算、
+  `0x72` 外部値を実行する。既定データは構造設計書 §3.8。
 - `0x07` の spawn 配置（Shell 未使用のため実装・比較未実施）。
 - F-14 の DX9 3D 描画パイプライン（カメラ、CPU world 変換、固定機能頂点提出、
   深度ソート、Z ステート）。
 
 ### 8.3 Palladium 設計判断
 
-- `0x72` 外部項: スタンドアロンでは外部値 0／`rec+4` のみ採用とする決定済み仕様と、
-  `RuntimeContext` 接続時の扱い。
+- `0x72` 外部項: AltanaView 既定文脈の `owner->externalValue`（既定 `-1.04f`）を使用し、
+  `groundValue = rec+4 + (*externalValue) * 0.25` とする。外部値 0 にはしない。
 - `FollowTarget` 非 NULL 時: スタンドアロンでは対象なし。NULL 固定／no-op の扱い。
-- `RuntimeContext` / `FileContext` の生成・所有権・ライフサイクル。
+- AltanaView 準拠文脈の所有権: 組み込み既定
+  `AltanaTransformRoot` / `AltanaTransformContext` / `AltanaTransformTableOwner`
+  と組み込みデータはプロセス寿命の静的データとし、`Effect` は参照のみ持つ。
+  サブスケジュール／子グループは `Effect::transformRoot` / `EffectGroup::runContext`
+  を継承する。旧 `RuntimeContext` / `FileContext` はチャンク解決専用に分離する。
 
 ### 8.4 実機検証待ち（設計上の未解決ではない）
 
