@@ -143,6 +143,40 @@ BOOL RegisterTextureChunk(BYTE* payload)
     return TRUE;
 }
 
+// AltanaView fixed camera (captured runtime matrices).
+bool BuildAltanaCamera(D3DXMATRIX* outView, D3DXMATRIX* outProj)
+{
+    D3DXVECTOR3 eye(2.252995f, -1.49013f, 0.678575f);
+    D3DXVECTOR3 fwd(-0.938802f, 0.20173f, -0.279194f);
+    D3DXVECTOR3 at = eye + fwd;
+    D3DXVECTOR3 up(-0.193363f, -0.979449f, -0.057504f);
+    if (outView) D3DXMatrixLookAtRH(outView, &eye, &at, &up);
+    if (outProj) D3DXMatrixPerspectiveFovRH(outProj, 1.0f, 1.21875f, 0.125f, 64.0f);
+    return true;
+}
+
+bool GetEffectViewMatrix(D3DXMATRIX* outView)
+{
+    if (!outView) return false;
+    if (g_pD3DDevice) {
+        D3DMATRIX m;
+        if (SUCCEEDED(g_pD3DDevice->GetTransform(D3DTS_VIEW, &m))) {
+            memcpy(outView, &m, sizeof(D3DMATRIX));
+            return true;
+        }
+    }
+    D3DXMATRIX proj;
+    return BuildAltanaCamera(outView, &proj);
+}
+
+void GetDefaultCameraForward(float out[3])
+{
+    if (!out) return;
+    out[0] = -0.938802f;
+    out[1] = 0.20173f;
+    out[2] = -0.279194f;
+}
+
 // render one frame (HUD text + effect)
 void RenderFrame(void)
 {
@@ -170,14 +204,9 @@ void RenderFrame(void)
         return;
     }
 
-    D3DXVECTOR3 eye(0.0f, 0.05f, -5.0f);
-    D3DXVECTOR3 at(0.0f, 0.0f, 0.0f);
-    D3DXVECTOR3 up(0.0f, -1.0f, 0.0f);
     D3DXMATRIX matView, matProj, matWorld;
-    D3DXMatrixLookAtLH(&matView, &eye, &at, &up);
+    BuildAltanaCamera(&matView, &matProj);
     g_pD3DDevice->SetTransform(D3DTS_VIEW, &matView);
-
-    D3DXMatrixPerspectiveFovLH(&matProj, 0.7853981f, 1.3333334f, 1.0f, 20.0f);
     g_pD3DDevice->SetTransform(D3DTS_PROJECTION, &matProj);
 
     D3DXMatrixIdentity(&matWorld);
@@ -188,7 +217,6 @@ void RenderFrame(void)
     g_pD3DDevice->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
     g_pD3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
     g_pD3DDevice->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-    g_pD3DDevice->SetRenderState(D3DRS_ZENABLE, FALSE);
     g_pD3DDevice->SetRenderState(D3DRS_SHADEMODE, D3DSHADE_GOURAUD);
     g_pD3DDevice->SetRenderState(D3DRS_ANTIALIASEDLINEENABLE, TRUE);
 

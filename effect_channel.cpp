@@ -127,13 +127,11 @@ bool AdvanceRecord(const BYTE** rec, const BYTE* listStart, const BYTE* listEnd)
     return true;
 }
 
-// Timeline record length: rec[1] is interpreted as a signed byte count of
-// DWORDs (design §5.9). AltanaView FUN_004103d0 masks the low 5 bits of
-// rec[1]; valid timeline records have zero upper bits so both agree.
+// Timeline record length: rec[1] & 0x1f DWORDs (design F-12 / §5.7).
 BYTE* TimelineNext(BYTE* rec)
 {
     if (!rec) return NULL;
-    return rec + (signed char)rec[1] * 4;
+    return rec + (rec[1] & 0x1f) * 4;
 }
 
 // Advance from rec (inclusive) until the record whose op == op is found and

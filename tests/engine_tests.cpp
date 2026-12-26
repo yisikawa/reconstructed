@@ -629,8 +629,9 @@ static bool TestSpawnChannelInit()
     if (w[P_DW_GROUP].p != &g) pass = false;
     if (w[P_DW_GROUPID].u != g.id) pass = false;
     if (g.spawnCounter != 1) pass = false;
+    // particle[0x00..0x0F] is the group-transform copy.
     for (int i = 0; i < 16; i++)
-        if (!Approx(w[P_DW_MATRIX + i].f, (float)(i + 1))) pass = false;
+        if (!Approx(w[0 + i].f, (float)(i + 1))) pass = false;
     if (!Approx(w[P_DW_POS].f, 0.0f)) pass = false; // zero anchor -> pos 0
 
     delete[] particles;
@@ -960,6 +961,8 @@ static bool TestSpawnChild44And6A()
     BYTE* particles = new BYTE[stride];
 
     bool pass = true;
+    Effect e;
+    ZeroMemory(&e, sizeof(e));
 
     // --- 0x44: state copy ---
     {
@@ -973,6 +976,7 @@ static bool TestSpawnChild44And6A()
         ZeroMemory(&g, sizeof(g));
         g.file = &file;
         g.id = 0x11223344u;
+        g.runContext = &e;
         g.dying = true;
         g.list[1] = payload;
         g.payloadCopy = payload;
@@ -994,10 +998,19 @@ static bool TestSpawnChild44And6A()
         } else {
             if (ParticleExt(particles, 1)->p != child) pass = false;
             if (child->dying) pass = false;
+            if (child->runContext != &e) pass = false;
             if (!child->hasParticleState) pass = false;
-            if (memcmp(child->particleState, particles, PARTICLE_BASE_BYTES) != 0) pass = false;
+            // SpawnParticle tail-updates the draw matrix (byte 0x40..0x7F)
+            // and age/ratio/diff (0xEC..0xFF) after the 0x44 copy.
+            if (memcmp(child->particleState, particles, 0x40) != 0) pass = false;
+            if (memcmp(child->particleState + 0x80, particles + 0x80,
+                       0xEC - 0x80) != 0) pass = false;
+            if (memcmp(child->particleState + 0x100, particles + 0x100,
+                       8) != 0) pass = false;
+            // 0x44 does not call f8b0; the child keeps the loader transform
+            // (identity for this synthetic context-free chunk).
             for (int i = 0; i < 16; i++)
-                if (!Approx(child->transform[i], g.transform[i])) pass = false;
+                if (!Approx(child->transform[i], (i % 5 == 0) ? 1.0f : 0.0f)) pass = false;
         }
         CleanupChildTestGroup(&g);
     }
@@ -1014,6 +1027,7 @@ static bool TestSpawnChild44And6A()
         ZeroMemory(&g, sizeof(g));
         g.file = &file;
         g.id = 0x22334455u;
+        g.runContext = &e;
         g.dying = true;
         g.list[1] = payload;
         g.payloadCopy = payload;
@@ -1024,7 +1038,8 @@ static bool TestSpawnChild44And6A()
         g.particleBytes = stride;
         g.particles = particles;
         g.groupFlags = 0x80u; // skip the camera-basis branch in this unit test
-        for (int i = 0; i < 16; i++) g.transform[i] = 200.0f + (float)i;
+        for (int i = 0; i < 4; i++) g.transform[i * 5] = 1.0f;
+        g.transform[12] = 212.0f; g.transform[13] = 213.0f; g.transform[14] = 214.0f;
 
         SpawnParticle(&g);
 
@@ -1036,9 +1051,15 @@ static bool TestSpawnChild44And6A()
         } else {
             if (ParticleExt(particles, 1)->p != child) pass = false;
             if (child->dying) pass = false;
+            if (child->runContext != &e) pass = false;
             if (child->hasParticleState) pass = false;
-            for (int i = 0; i < 16; i++)
-                if (!Approx(child->transform[i], g.transform[i])) pass = false;
+            // 0x6A: f8b0(anchor+pos=0, particle[0x00..0x0F]=g.transform)
+            // yields identity linear and g.transform translation 212..214.
+            for (int i = 0; i < 16; i++) {
+                float want = (i % 5 == 0) ? 1.0f : 0.0f;
+                if (i >= 12 && i <= 14) want = g.transform[i];
+                if (!Approx(child->transform[i], want)) pass = false;
+            }
         }
         CleanupChildTestGroup(&g);
     }
@@ -1198,7 +1219,8 @@ static bool TestUpdateList3Vector()
     if (!Approx(w[P_DW_SCALE + 1].f, 1.0f)) pass = false;
     // the channel vector itself is only integrated into pos/rot/scale
     if (!Approx(ext[0].f, 1.5f)) pass = false;
-    // matrix rebuilt from pos/rot/scale: translation x carries pos.x
+    // FUN_0040e300 builds the draw matrix from pos/rot/scale at draw time.
+    BuildParticleMatrix(&g, particles, (g.groupFlags & 1u) != 0, true);
     if (!Approx(w[P_DW_MATRIX + 12].f, inc)) pass = false;
     if (!Approx(w[P_DW_MATRIX + 15].f, 1.0f)) pass = false;
     delete[] particles;
@@ -1497,6 +1519,15 @@ static bool TestUpdateChildLinks()
     g.childCount = 1;
 
     ChanWord* w = (ChanWord*)particles;
+    // 0x800000 suppresses the per-frame group copy; the input particle
+    // matrix is particle[0x00..0x0F]. The draw matrix starts at the same
+    // value the final frame update will write, so the 0x25 state copy can be
+    // compared byte-for-byte after the update.
+    for (int i = 0; i < 4; i++) {
+        w[0 + i * 5].f = 1.0f;
+        w[P_DW_MATRIX + i * 5].f = 1.0f;
+    }
+    w[P_DW_MATRIX + 12].f = 5.0f;
     w[P_DW_POS].f = 5.0f;
     w[P_DW_SCALE].f = 1.0f;
     w[P_DW_SCALE + 1].f = 1.0f;
@@ -1508,7 +1539,19 @@ static bool TestUpdateChildLinks()
     ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
 
     bool pass = true;
-    if (memcmp(child.particleState, particles, PARTICLE_BASE_BYTES) != 0) pass = false;
+    // 0x25 copies the particle fixed state before age/ratio and the draw
+    // matrix are finalized; compare stable bytes and the matrix with tolerance.
+    if (memcmp(child.particleState, particles, 0x40) != 0) pass = false;
+    if (!Approx(((float*)child.particleState)[P_DW_AGE], 0.0f)) pass = false;
+    if (!Approx(((float*)child.particleState)[P_DW_RATIO], 0.0f)) pass = false;
+    for (int i = 0; i < 16; i++) {
+        float a = ((float*)child.particleState)[P_DW_MATRIX + i];
+        float b = w[P_DW_MATRIX + i].f;
+        if (!Approx(a, b)) pass = false;
+    }
+    if (memcmp(child.particleState + 0x80, particles + 0x80,
+               0xEC - 0x80) != 0) pass = false;
+    if (memcmp(child.particleState + 0x100, particles + 0x100, 8) != 0) pass = false;
     if (!child.hasParticleState) pass = false;
     // particle matrix translation x == pos.x
     if (!Approx(child.transform[12], 5.0f)) pass = false;
@@ -1549,10 +1592,17 @@ static bool TestUpdateMatrixInherit()
 
     ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
     bool pass = true;
+    if (!Approx(w[0 + 12].f, 10.0f)) pass = false;
+    BuildParticleMatrix(&g, particles, false, false);
     if (!Approx(w[P_DW_MATRIX + 12].f, 15.0f)) pass = false;
 
-    g.groupFlags = 0x00800000u; // AltanaView still composes the group transform
+    // 0x800000 suppresses the per-frame group copy. The input matrix
+    // particle[0x00..0x0F] still holds the group transform from the first
+    // call, so the draw-time result remains 15.
+    g.groupFlags = 0x00800000u;
     ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+    if (!Approx(w[0 + 12].f, 10.0f)) pass = false;
+    BuildParticleMatrix(&g, particles, false, false);
     if (!Approx(w[P_DW_MATRIX + 12].f, 15.0f)) pass = false;
     delete[] particles;
     return pass;
@@ -1625,6 +1675,8 @@ static bool TestGroupSpawnAndLifetime()
     g.payloadCopy = list2;
     g.payloadSize = sizeof(list2);
     g.durationSec = 3.0f / 60.0f;
+    g.spawnTimerSec = g.durationSec;
+    g.spawnNextSec = g.durationSec;
     g.spawnPeriodSec = 1.0f / 60.0f;
     g.spawnCount = 2;
     // spawnBatchCount is left 0: GroupUpdate falls back to spawnCount
@@ -1639,24 +1691,30 @@ static bool TestGroupSpawnAndLifetime()
     GroupUpdate(&g, dt);
     if (!Approx(g.frameAccum, 1.0f / 60.0f)) pass = false;
     if (g.spawnCounter != 2) pass = false;
-    if (g.particleCount != 2) pass = false; // spawned after removal; age = dt
+    if (g.particleCount != 2) pass = false;
     if (g.dying) pass = false;
 
     GroupUpdate(&g, dt);
     if (!Approx(g.frameAccum, 2.0f / 60.0f)) pass = false;
     if (g.spawnCounter != 4) pass = false;
-    if (g.particleCount != 2) pass = false; // old 2 removed, new 2 spawned
+    if (g.particleCount != 2) pass = false;
     if (g.dying) pass = false;
 
     GroupUpdate(&g, dt);
     if (!Approx(g.frameAccum, 3.0f / 60.0f)) pass = false;
-    if (g.spawnCounter != 4) pass = false; // duration reached: stop spawning
-    if (!g.dying) pass = false;
-    if (g.particleCount != 0) pass = false; // previous 2 expired/removed
+    if (g.spawnCounter != 6) pass = false;
+    if (g.particleCount != 2) pass = false;
+    if (g.dying) pass = false;
 
     GroupUpdate(&g, dt);
     if (!Approx(g.frameAccum, 4.0f / 60.0f)) pass = false;
-    if (g.spawnCounter != 4) pass = false;
+    if (g.spawnCounter != 6) pass = false;
+    if (g.particleCount != 0) pass = false;
+    if (!g.dying) pass = false;
+
+    GroupUpdate(&g, dt);
+    if (!Approx(g.frameAccum, 5.0f / 60.0f)) pass = false;
+    if (g.spawnCounter != 6) pass = false;
     if (!g.dying) pass = false;
     if (g.particleCount != 0) pass = false;
     if (g.particleCap != 4 || g.particleBytes != 4 * stride) pass = false;
@@ -1796,7 +1854,11 @@ static bool TestSpawn0x3CChildUpdate()
     bool pass = true;
     if (g.particleCount != 1) pass = false;
     if (!child.hasParticleState) pass = false;
-    if (memcmp(child.particleState, pparticles, PARTICLE_BASE_BYTES) != 0) pass = false;
+    // The parent particle receives its tail update after 0x3C copied state.
+    if (memcmp(child.particleState, pparticles, 0x40) != 0) pass = false;
+    if (memcmp(child.particleState + 0x80, pparticles + 0x80,
+               0xEC - 0x80) != 0) pass = false;
+    if (memcmp(child.particleState + 0x100, pparticles + 0x100, 8) != 0) pass = false;
     if (child.particleCount != 2) pass = false;
     if (child.spawnCounter != 2) pass = false;
     if (!Approx(child.transform[12], 7.0f)) pass = false;
@@ -1805,6 +1867,8 @@ static bool TestSpawn0x3CChildUpdate()
         ChanWord* cw = (ChanWord*)cp;
         if (cw[P_DW_GROUP].p != &child) pass = false;
         if (!Approx(cw[P_DW_AGE].f, 1.0f / 60.0f)) pass = false;
+        if (!Approx(cw[0 + 12].f, 7.0f)) pass = false;
+        BuildParticleMatrix(&child, cp, false, true);
         if (!Approx(cw[P_DW_MATRIX + 12].f, 7.0f)) pass = false;
     }
     delete[] pparticles;
@@ -1955,6 +2019,8 @@ static bool TestUpdateEffectFrameTimeline()
     e.eventTime = 0;
     e.frame = 10;
     e.file = &file;
+    // remainingTime model: dt=1/60 then the group catch-up is 7/60.
+    e.remainingTime = -6.0f / 60.0f;
 
     BOOL ok = UpdateEffectFrame(&e);
 
@@ -1968,14 +2034,15 @@ static bool TestUpdateEffectFrameTimeline()
         if (g->spawnCounter != 1) pass = false;
         if (g->particleCount != 1) pass = false;
         if (g->dying) pass = false;
-        // catch-up 10/60 + one frame update 1/60
-        if (!Approx(g->frameAccum, 11.0f / 60.0f)) pass = false;
+        // one catch-up update 7/60; no second update on the creation frame
+        if (!Approx(g->frameAccum, 7.0f / 60.0f)) pass = false;
     }
     // 0 + delta(0x3D)=5 + delta(0x69)=100; skipped block deltas not applied
     if (e.eventTime != 105) pass = false;
     if (e.timeline != r5) pass = false;
     if (*e.timeline != 0) pass = false;
     if (e.frame != 11) pass = false;
+    if (!e.done) pass = false;
 
     FreeEffect(&e);
     file.pdat = NULL;
@@ -2123,6 +2190,9 @@ static bool TestTimeline0x3bTerminates()
     FFXIFile file;
     file.pdat = dat;
     file.dwSize = 16 + 0x300;
+    BYTE* sharedChunks[1] = { dat + 16 + 0x100 };
+    ChunkList sharedList = { sharedChunks, 1 };
+    FileContext sharedCtx = { &sharedList };
 
     BYTE timeline[64];
     ZeroMemory(timeline, sizeof(timeline));
@@ -2145,6 +2215,7 @@ static bool TestTimeline0x3bTerminates()
     e.eventTime = 0;
     e.frame = 0;
     e.file = &file;
+    e.fileContext = &sharedCtx;
 
     bool pass = true;
     if (UpdateEffectFrame(&e) != TRUE) pass = false;
@@ -2196,6 +2267,13 @@ static bool TestTimeline0x57And0x05()
     FFXIFile file;
     file.pdat = dat;
     file.dwSize = 16 + 0x200;
+    BYTE* worldChunks[1] = { dat + 16 + 0x100 };
+    ChunkList worldList = { worldChunks, 1 };
+    FileContext worldCtx = { &worldList };
+    RuntimeContext runtimeCtx;
+    ZeroMemory(&runtimeCtx, sizeof(runtimeCtx));
+    runtimeCtx.contexts[0] = &worldCtx;
+    runtimeCtx.contextCount = 1;
 
     BYTE timeline[96];
     ZeroMemory(timeline, sizeof(timeline));
@@ -2219,6 +2297,7 @@ static bool TestTimeline0x57And0x05()
     e.eventTime = 0;
     e.frame = 0;
     e.file = &file;
+    e.worldContext = &runtimeCtx;
 
     bool pass = true;
     if (UpdateEffectFrame(&e) != TRUE) pass = false;
@@ -2232,6 +2311,695 @@ static bool TestTimeline0x57And0x05()
     FreeEffect(&e);
     file.pdat = NULL; file.dwSize = 0;
     delete[] dat;
+    return pass;
+}
+
+static bool TestTransformTableInit()
+{
+    BYTE table[8 * 0x1a];
+    ZeroMemory(table, sizeof(table));
+    GroupTransformEntry* ent = (GroupTransformEntry*)(table + 7 * 0x1a);
+    ent->slotIndex = 0;
+    ent->tx = 1.0f; ent->ty = 2.0f; ent->tz = 3.0f;
+    BYTE slots[0x28 + 0xa8];
+    ZeroMemory(slots, sizeof(slots));
+    D3DXMATRIX slot;
+    D3DXMatrixScaling(&slot, 2.0f, 2.0f, 2.0f);
+    memcpy(slots + 0x28, &slot, sizeof(slot));
+    AltanaTransformTableOwner owner;
+    ZeroMemory(&owner, sizeof(owner));
+    owner.entries = (const GroupTransformEntry*)table;
+    owner.externalValue = NULL;
+    AltanaTransformContext tc;
+    ZeroMemory(&tc, sizeof(tc));
+    tc.owner = &owner;
+    tc.slotsBase = slots;
+    tc.slotCount = 1;
+    AltanaTransformRoot root;
+    ZeroMemory(&root, sizeof(root));
+    root.transformContext = &tc;
+    Effect e;
+    ZeroMemory(&e, sizeof(e));
+    e.transformRoot = &root;
+
+    bool pass = true;
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.runContext = &e;
+    g.headerFlags = 0x71; // bits0-1=1, index=7, bit3 clear
+    InitGroupTransform(&g);
+    if (!Approx(g.transform[0], 1.0f) || !Approx(g.transform[5], 1.0f) ||
+        !Approx(g.transform[10], 1.0f) || !Approx(g.transform[12], 2.0f) ||
+        !Approx(g.transform[13], 4.0f) || !Approx(g.transform[14], 6.0f)) pass = false;
+
+    ZeroMemory(g.transform, sizeof(g.transform));
+    g.headerFlags = 0x79; // bit3 set: keep slot linear diag 2
+    InitGroupTransform(&g);
+    if (!Approx(g.transform[0], 2.0f) || !Approx(g.transform[5], 2.0f) ||
+        !Approx(g.transform[10], 2.0f)) pass = false;
+
+    ZeroMemory(g.transform, sizeof(g.transform));
+    g.runContext = NULL;
+    InitGroupTransform(&g);
+    for (int i = 0; i < 16; i++)
+        if (!Approx(g.transform[i], (i % 5 == 0) ? 1.0f : 0.0f)) pass = false;
+    return pass;
+}
+
+static bool TestAltanaDefaultContext()
+{
+    BYTE mainChunk[0x100];
+    ZeroMemory(mainChunk, sizeof(mainChunk));
+    Effect e;
+    ZeroMemory(&e, sizeof(e));
+    if (!SetupMainChunk(&e, mainChunk)) return false;
+    if (!e.transformRoot) return false;
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.runContext = &e;
+    g.headerFlags = 0x08005552u; // &3==2, index=(>>10)&0x3f=21, bit3=0
+    InitGroupTransform(&g);
+
+    bool pass = true;
+    if (!Approx(g.transform[0], 1.0f) || !Approx(g.transform[5], 1.0f) ||
+        !Approx(g.transform[10], 1.0f)) pass = false;
+    if (!Approx(g.transform[12], 0.0f) ||
+        !Approx(g.transform[13], -0.65f) ||
+        !Approx(g.transform[14], 0.0f)) pass = false;
+
+    const GroupTransformEntry* ent = GetAltanaTransformEntry(&g, 21);
+    if (!ent || ent->slotIndex != 0 || !Approx(ent->tx, 0.0f) ||
+        !Approx(ent->ty, -0.65f) || !Approx(ent->tz, 0.0f)) pass = false;
+
+    const D3DXMATRIX* slot = GetAltanaSlotMatrix(&g, 0);
+    if (!slot || !Approx(slot->_11, 0.0f) || !Approx(slot->_13, 1.0f) ||
+        !Approx(slot->_22, 1.0f) || !Approx(slot->_31, -1.0f)) pass = false;
+
+    if (!Approx(GetAltanaExternalValue(&g), -1.04f)) pass = false;
+    return pass;
+}
+
+static bool TestRuntimeExternal72()
+{
+    const DWORD chunkSize = 0x200;
+    const DWORD id = 0x31707267u;
+    BYTE* chunk = NULL;
+    BYTE* dat = MakeDatWithGroupChunk(id, chunkSize, &chunk);
+    *(DWORD*)(chunk + 0x80) = 0x90; // list1 terminator
+    *(DWORD*)(chunk + 0x84) = 0x94; // list2
+    *(DWORD*)(chunk + 0x88) = 0xCC; // list3 terminator
+    *(DWORD*)(chunk + 0x8C) = 0xD0; // list4 terminator
+    BYTE* rec = chunk + 0x94;
+    rec[0] = 1; rec[1] = 9;
+    memcpy(rec + 0x0C, "nulp", 4);
+    rec[0x20] = 0; rec[0x21] = 0x57;
+    *(WORD*)(rec + 0x22) = 120;
+    BYTE* extRec = chunk + 0xB8; // 0x72 record (16 bytes)
+    extRec[0] = 0x72; extRec[1] = 4;
+    *(float*)(extRec + 4) = 1.0f;
+    BYTE* term = chunk + 0xC8;
+    term[0] = 0;
+
+    FFXIFile file;
+    ZeroMemory(&file, sizeof(file));
+    file.pdat = dat;
+    file.dwSize = 16 + chunkSize;
+
+    float external = 4.0f;
+    AltanaTransformTableOwner owner;
+    ZeroMemory(&owner, sizeof(owner));
+    owner.externalValue = &external;
+    AltanaTransformContext tc;
+    ZeroMemory(&tc, sizeof(tc));
+    tc.owner = &owner;
+    AltanaTransformRoot root;
+    ZeroMemory(&root, sizeof(root));
+    root.transformContext = &tc;
+    Effect e;
+    ZeroMemory(&e, sizeof(e));
+    e.transformRoot = &root;
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.runContext = &e;
+    bool pass = true;
+    if (LoadEffectGroup(&g, &file, (int)id) != TRUE) pass = false;
+    if (!Approx(g.groundValue, 2.0f)) pass = false;
+    FreeGroupData(&g);
+
+    EffectGroup g2;
+    ZeroMemory(&g2, sizeof(g2));
+    if (LoadEffectGroup(&g2, &file, (int)id) != TRUE) pass = false;
+    if (!Approx(g2.groundValue, 1.0f)) pass = false;
+    FreeGroupData(&g2);
+
+    file.pdat = NULL; file.dwSize = 0;
+    delete[] dat;
+    return pass;
+}
+
+static bool TestAltanaCamera()
+{
+    D3DXMATRIX view, proj;
+    if (!BuildAltanaCamera(&view, &proj)) return false;
+    bool pass = true;
+    if (!Approx(proj._11, 1.501938f) || !Approx(proj._22, 1.830488f)) pass = false;
+    if (!Approx(proj._33, -1.001957f) || !Approx(proj._34, -1.0f)) pass = false;
+    if (!Approx(proj._43, -0.125245f)) pass = false;
+    if (!Approx(view._41, -0.008192f) || !Approx(view._42, -0.984841f) ||
+        !Approx(view._43, -2.605192f)) pass = false;
+
+    D3DXMATRIX basis, vrot;
+    float eye[3];
+    GetCameraBasisAndEye(&basis, eye);
+    if (!Approx(eye[0], 2.252995f) || !Approx(eye[1], -1.49013f) ||
+        !Approx(eye[2], 0.678575f)) pass = false;
+    memcpy(&vrot, &view, sizeof(vrot));
+    vrot._41 = vrot._42 = vrot._43 = 0.0f;
+    D3DXMATRIX prod;
+    D3DXMatrixMultiply(&prod, &basis, &vrot);
+    if (!Approx(prod._11, 1.0f) || !Approx(prod._22, -1.0f) ||
+        !Approx(prod._33, -1.0f)) pass = false;
+    if (!Approx(prod._12, 0.0f) || !Approx(prod._21, 0.0f) ||
+        !Approx(prod._13, 0.0f) || !Approx(prod._31, 0.0f) ||
+        !Approx(prod._23, 0.0f) || !Approx(prod._32, 0.0f)) pass = false;
+    D3DXMATRIX inv;
+    if (D3DXMatrixInverse(&inv, NULL, &view)) {
+        if (!Approx(inv._41, 2.252995f) || !Approx(inv._42, -1.49013f) ||
+            !Approx(inv._43, 0.678575f)) pass = false;
+    } else pass = false;
+    float fwd[3];
+    GetDefaultCameraForward(fwd);
+    if (!Approx(fwd[0], -0.938802f) || !Approx(fwd[1], 0.20173f) ||
+        !Approx(fwd[2], -0.279194f)) pass = false;
+    return pass;
+}
+
+static void InitTestParticle(BYTE* p, float px, float py, float pz)
+{
+    ZeroMemory(p, PARTICLE_BASE_BYTES);
+    ChanWord* w = (ChanWord*)p;
+    for (int i = 0; i < 4; i++) {
+        w[0 + i * 5].f = 1.0f;          // input group-transform copy
+        w[P_DW_MATRIX + i * 5].f = 1.0f; // draw matrix output
+    }
+    w[P_DW_SCALE].f = w[P_DW_SCALE + 1].f = w[P_DW_SCALE + 2].f = 1.0f;
+    w[P_DW_POS].f = px; w[P_DW_POS + 1].f = py; w[P_DW_POS + 2].f = pz;
+}
+
+static bool TestBuildParticleMatrix()
+{
+    BYTE p[PARTICLE_BASE_BYTES];
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    for (int i = 0; i < 16; i++) g.transform[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+    g.anchor[0] = 1.0f; g.anchor[1] = 2.0f; g.anchor[2] = 3.0f;
+    bool pass = true;
+
+    // 1) P_world = TransformCoord(anchor+pos, particle[0x00..0x0F])
+    InitTestParticle(p, 4.0f, 5.0f, 6.0f);
+    ChanWord* w = (ChanWord*)p;
+    w[0 + 12].f = 10.0f;
+    BuildParticleMatrix(&g, p, false, false);
+    if (!Approx(w[P_DW_MATRIX + 12].f, 15.0f) ||
+        !Approx(w[P_DW_MATRIX + 13].f, 7.0f) ||
+        !Approx(w[P_DW_MATRIX + 14].f, 9.0f)) pass = false;
+
+    // 2) low nibble 0xD: local * group transform, no ground/camera
+    InitTestParticle(p, 0.0f, 0.0f, 0.0f);
+    g.groupFlags = 0xDu;
+    g.anchor[0] = g.anchor[1] = g.anchor[2] = 0.0f;
+    ZeroMemory(g.transform, sizeof(g.transform));
+    for (int i = 0; i < 4; i++) g.transform[i * 5] = 1.0f;
+    g.transform[12] = 2.0f;
+    BuildParticleMatrix(&g, p, true, true);
+    if (!Approx(w[P_DW_MATRIX + 12].f, 2.0f)) pass = false;
+
+    // 3) headerFlags bit3: local * particle[0x00..0x0F]
+    InitTestParticle(p, 0.0f, 0.0f, 0.0f);
+    w[0].f = 2.0f; w[0 + 5].f = 2.0f;
+    w[0 + 10].f = 2.0f; w[0 + 12].f = 10.0f;
+    g.groupFlags = 0;
+    g.headerFlags = 8;
+    BuildParticleMatrix(&g, p, false, false);
+    if (!Approx(w[P_DW_MATRIX].f, 2.0f) ||
+        !Approx(w[P_DW_MATRIX + 12].f, 10.0f)) pass = false;
+
+    // 4) 0x40 uses TransformNormal (translation ignored) and builds an
+    // orthonormal basis.
+    InitTestParticle(p, 0.0f, 0.0f, 0.0f);
+    g.groupFlags = 0x40;
+    g.headerFlags = 0;
+    g.anchor[0] = g.anchor[1] = g.anchor[2] = 0.0f;
+    w[0x3D].f = 0.0f; w[0x3E].f = 1.0f; w[0x3F].f = 0.0f;
+    w[0 + 12].f = 5.0f; // must not affect the normal direction
+    BuildParticleMatrix(&g, p, false, false);
+    float r0[3] = { w[P_DW_MATRIX].f, w[P_DW_MATRIX + 1].f, w[P_DW_MATRIX + 2].f };
+    float r1[3] = { w[P_DW_MATRIX + 4].f, w[P_DW_MATRIX + 5].f, w[P_DW_MATRIX + 6].f };
+    float r2[3] = { w[P_DW_MATRIX + 8].f, w[P_DW_MATRIX + 9].f, w[P_DW_MATRIX + 10].f };
+    float len0 = sqrtf(r0[0]*r0[0] + r0[1]*r0[1] + r0[2]*r0[2]);
+    float len1 = sqrtf(r1[0]*r1[0] + r1[1]*r1[1] + r1[2]*r1[2]);
+    float len2 = sqrtf(r2[0]*r2[0] + r2[1]*r2[1] + r2[2]*r2[2]);
+    if (!Approx(len0, 1.0f) || !Approx(len1, 1.0f) || !Approx(len2, 1.0f)) pass = false;
+    if (!Approx(r0[0]*r1[0] + r0[1]*r1[1] + r0[2]*r1[2], 0.0f)) pass = false;
+
+    // 5) ground correction: out = Scaling(factor) * out, then
+    //    translation -= ground * normalize(eye - P_world).
+    //    Translation stays P_world before the subtraction (it must not be
+    //    multiplied by the scale matrix).
+    InitTestParticle(p, 0.0f, 0.0f, 0.0f);
+    g.groupFlags = 0;
+    g.groundValue = 1.0f;
+    g.anchor[0] = 1.0f; g.anchor[1] = 2.0f; g.anchor[2] = 3.0f;
+    BuildParticleMatrix(&g, p, false, true);
+    float eye[3];
+    GetCameraBasisAndEye(NULL, eye);
+    float dx = eye[0] - 1.0f, dy = eye[1] - 2.0f, dz = eye[2] - 3.0f;
+    float len = sqrtf(dx*dx + dy*dy + dz*dz);
+    if (len > 0.0f) {
+        float factor = (len + 1.0f) / len;
+        if (!Approx(w[P_DW_MATRIX].f, factor)) pass = false;
+        if (!Approx(w[P_DW_MATRIX + 12].f, 1.0f - dx / len)) pass = false;
+        if (!Approx(w[P_DW_MATRIX + 13].f, 2.0f - dy / len)) pass = false;
+        if (!Approx(w[P_DW_MATRIX + 14].f, 3.0f - dz / len)) pass = false;
+    }
+    return pass;
+}
+
+static bool TestFrameUpdateGroupCopy()
+{
+    BYTE payload[4] = {0, 0, 0, 0};
+    BYTE* particles = new BYTE[PARTICLE_BASE_BYTES];
+    InitTestParticle(particles, 0.0f, 0.0f, 0.0f);
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.list[2] = payload;
+    g.payloadCopy = payload;
+    g.payloadSize = sizeof(payload);
+    g.particleStride = PARTICLE_BASE_BYTES;
+    g.particleCap = 1; g.particleBytes = PARTICLE_BASE_BYTES;
+    g.particles = particles;
+    g.lifetimeSec = 1.0f;
+    ZeroMemory(g.transform, sizeof(g.transform));
+    for (int i = 0; i < 4; i++) g.transform[i * 5] = 1.0f;
+    g.transform[12] = 3.0f;
+    ChanWord* w = (ChanWord*)particles;
+    w[0 + 12].f = 7.0f;
+    bool pass = true;
+
+    // FUN_0040f4b0 updates particle[0x00..0x0F] but never builds the
+    // particle's own draw matrix (FUN_0040e300 does that at draw time).
+    w[P_DW_MATRIX + 12].f = 9.0f;
+    g.groupFlags = 0x00800000u;
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+    if (!Approx(w[0 + 12].f, 7.0f)) pass = false;
+    if (!Approx(w[P_DW_MATRIX + 12].f, 9.0f)) pass = false;
+
+    InitTestParticle(particles, 0.0f, 0.0f, 0.0f);
+    w[0 + 12].f = 7.0f;
+    w[P_DW_MATRIX + 12].f = 9.0f;
+    g.groupFlags = 0;
+    ParticleFrameUpdate(&g, particles, 1.0f / 60.0f);
+    if (!Approx(w[0 + 12].f, 3.0f)) pass = false;
+    if (!Approx(w[P_DW_MATRIX + 12].f, 9.0f)) pass = false;
+    delete[] particles;
+    return pass;
+}
+
+static bool TestTimelineRemainingTime()
+{
+    const DWORD grp1 = 0x31707267u;
+    DWORD ids[1] = { grp1 };
+    int types[1] = { 5 };
+    DWORD sizes[1] = { 0x100 };
+    BYTE* dat = MakeDatWithChunks(ids, types, sizes, 1);
+    InitSimpleGroupChunk(dat + 16, 0x100, grp1);
+    FFXIFile file; ZeroMemory(&file, sizeof(file));
+    file.pdat = dat; file.dwSize = 16 + 0x100;
+
+    BYTE timeline[40];
+    ZeroMemory(timeline, sizeof(timeline));
+    BYTE* r0 = timeline;
+    r0[0] = 0x02; r0[1] = 3; *(WORD*)(r0 + 4) = 0; *(WORD*)(r0 + 6) = 60;
+    *(DWORD*)(r0 + 8) = grp1;
+    BYTE* r1 = timeline + 12;
+    r1[0] = 0x69; r1[1] = 3; *(WORD*)(r1 + 4) = 5;
+    timeline[24] = 0;
+
+    Effect e; ZeroMemory(&e, sizeof(e));
+    e.mainChunk = dat + 16; e.timeline = timeline; e.file = &file;
+    bool pass = true;
+    if (UpdateEffectFrame(&e) != TRUE) pass = false;
+    if (e.groupCount != 1) pass = false;
+    if (!Approx(e.remainingTime, 4.0f / 60.0f)) pass = false;
+    if (!e.done) pass = false;
+    if (e.eventTime != 5 || e.frame != 1) pass = false;
+    if (e.groupCount == 1 && e.groups[0] &&
+        !Approx(e.groups[0]->frameAccum, 1.0f / 60.0f)) pass = false;
+
+    // done timelines ignore rewound cursors/time.
+    e.timeline = timeline;
+    e.remainingTime = 0.0f;
+    if (UpdateEffectFrame(&e) != TRUE) pass = false;
+    if (e.groupCount != 1 || e.subCount != 0) pass = false;
+
+    FreeEffect(&e);
+    file.pdat = NULL; file.dwSize = 0;
+    delete[] dat;
+    return pass;
+}
+
+static bool TestTimelineCatchUp()
+{
+    const DWORD grp1 = 0x31707267u;
+    const DWORD sub1 = 0x31627573u;
+    DWORD ids[2] = { grp1, sub1 };
+    int types[2] = { 5, 7 };
+    DWORD sizes[2] = { 0x100, 0x100 };
+    BYTE* dat = MakeDatWithChunks(ids, types, sizes, 2);
+    InitSimpleGroupChunk(dat + 16, 0x100, grp1);
+    InitEmptyTimelineChunk(dat + 16 + 0x100, sub1);
+    FFXIFile file; ZeroMemory(&file, sizeof(file));
+    file.pdat = dat; file.dwSize = 16 + 0x200;
+    BYTE* sharedChunks[1] = { dat + 16 + 0x100 };
+    ChunkList sharedList = { sharedChunks, 1 };
+    FileContext sharedCtx = { &sharedList };
+
+    BYTE timeline[48];
+    ZeroMemory(timeline, sizeof(timeline));
+    BYTE* r0 = timeline;
+    r0[0] = 0x02; r0[1] = 4; *(WORD*)(r0 + 4) = 0; *(WORD*)(r0 + 6) = 60;
+    *(DWORD*)(r0 + 8) = grp1;
+    BYTE* r1 = timeline + 16;
+    r1[0] = 0x3B; r1[1] = 4; *(WORD*)(r1 + 4) = 0; *(WORD*)(r1 + 6) = 0;
+    *(DWORD*)(r1 + 8) = sub1;
+    timeline[32] = 0;
+
+    Effect e; ZeroMemory(&e, sizeof(e));
+    e.mainChunk = dat + 16; e.timeline = timeline; e.file = &file;
+    e.fileContext = &sharedCtx;
+    AltanaTransformRoot root;
+    ZeroMemory(&root, sizeof(root));
+    e.transformRoot = &root;
+    e.remainingTime = -9.0f / 60.0f;
+    bool pass = true;
+    if (UpdateEffectFrame(&e) != TRUE) pass = false;
+    if (e.groupCount != 1 || e.subCount != 1) pass = false;
+    if (!e.done) pass = false;
+    if (e.transformRoot != &root) pass = false;
+    if (e.groupCount == 1 && e.groups[0] &&
+        !Approx(e.groups[0]->frameAccum, 10.0f / 60.0f)) pass = false;
+    if (e.subCount == 1 && e.subEffects[0] &&
+        e.subEffects[0]->parentTimeline != &e) pass = false;
+    if (e.subCount == 1 && e.subEffects[0] &&
+        e.subEffects[0]->transformRoot != e.transformRoot) pass = false;
+
+    FreeEffect(&e);
+    file.pdat = NULL; file.dwSize = 0;
+    delete[] dat;
+    return pass;
+}
+
+static bool TestResolveRuntimeChunk()
+{
+    BYTE c1[16]; ZeroMemory(c1, sizeof(c1));
+    BYTE c2[16]; ZeroMemory(c2, sizeof(c2));
+    *(DWORD*)c1 = 0x31736273u; *(DWORD*)(c1 + 4) = 7;
+    *(DWORD*)c2 = 0x32627573u; *(DWORD*)(c2 + 4) = 7;
+    BYTE* chunks[2] = { c1, c2 };
+    ChunkList cl; cl.chunks = chunks; cl.count = 2;
+    FileContext fc; fc.chunkList = &cl;
+    RuntimeContext rc; ZeroMemory(&rc, sizeof(rc));
+    rc.contexts[0] = &fc; rc.contextCount = 1;
+    FileContext* outCtx = NULL; BYTE* outChunk = NULL;
+    if (!ResolveRuntimeChunk(&rc, 0x32627573u, 7, &outCtx, &outChunk)) return false;
+    if (outCtx != &fc || outChunk != c2) return false;
+    if (ResolveRuntimeChunk(&rc, 0x32627573u, 5, &outCtx, &outChunk)) return false;
+    if (ResolveRuntimeChunk(NULL, 0x32627573u, 7, &outCtx, &outChunk)) return false;
+    return true;
+}
+
+static bool TestTargetSchedule0x3C()
+{
+    const DWORD sub1 = 0x31627573u;
+    DWORD ids[1] = { sub1 };
+    int types[1] = { 7 };
+    DWORD sizes[1] = { 0x100 };
+    BYTE* dat = MakeDatWithChunks(ids, types, sizes, 1);
+    InitEmptyTimelineChunk(dat + 16, sub1);
+    FFXIFile file; ZeroMemory(&file, sizeof(file));
+    file.pdat = dat; file.dwSize = 16 + 0x100;
+    BYTE* sharedChunks[1] = { dat + 16 };
+    ChunkList sharedList = { sharedChunks, 1 };
+    FileContext sharedCtx = { &sharedList };
+
+    BYTE timeline[32];
+    ZeroMemory(timeline, sizeof(timeline));
+    timeline[0] = 0x3C; timeline[1] = 4;
+    *(WORD*)(timeline + 4) = 0;
+    *(DWORD*)(timeline + 8) = sub1;
+    timeline[16] = 0;
+
+    Effect e; ZeroMemory(&e, sizeof(e));
+    e.mainChunk = dat + 16; e.timeline = timeline; e.file = &file;
+    e.fileContext = &sharedCtx;
+    bool pass = true;
+    if (UpdateEffectFrame(&e) != TRUE) pass = false;
+    if (e.subCount != 0 || e.done) pass = false;
+
+    Effect e2; ZeroMemory(&e2, sizeof(e2));
+    e2.mainChunk = dat + 16; e2.timeline = timeline; e2.file = &file;
+    e2.fileContext = &sharedCtx;
+    e2.targetScheduleEnabled = true;
+    if (UpdateEffectFrame(&e2) != TRUE) pass = false;
+    if (e2.subCount != 1 || !e2.done) pass = false;
+    if (e2.subCount == 1 && e2.subEffects[0] &&
+        e2.subEffects[0]->parentTimeline != &e2) pass = false;
+
+    FreeEffect(&e); FreeEffect(&e2);
+    file.pdat = NULL; file.dwSize = 0;
+    delete[] dat;
+    return pass;
+}
+
+static bool TestElementCWeights()
+{
+    float out[4];
+    float w1[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
+    NormalizeElementCWeights(w1, 2, out);
+    if (!Approx(out[0], 0.5f) || !Approx(out[1], 0.5f)) return false;
+    float w0[4] = { 0, 0, 0, 0 };
+    NormalizeElementCWeights(w0, 2, out);
+    for (int i = 0; i < 4; i++) if (out[i] != 0.0f) return false;
+    NormalizeElementCWeights(w1, 5, out);
+    for (int i = 0; i < 4; i++) if (out[i] != 0.0f) return false;
+
+    float b0[3] = { 1, 2, 3 }, b1[3] = { 5, 6, 7 };
+    const float* base[4] = { b0, b1, NULL, NULL };
+    float nw[4] = { 0.25f, 0.75f, 0, 0 };
+    float p[3];
+    BlendElementCPosition(base, 2, nw, 0, p);
+    if (!Approx(p[0], 4.0f) || !Approx(p[1], 5.0f) || !Approx(p[2], 6.0f)) return false;
+    return true;
+}
+
+static bool TestElementCSetup()
+{
+    BYTE chunk[0x200];
+    ZeroMemory(chunk, sizeof(chunk));
+    *(DWORD*)(chunk + 4) = 0x25u | ((0x200u / 16u) << 7);
+    chunk[0x12] = 2;                 // weightCount
+    *(WORD*)(chunk + 0x14) = 2;      // w2c
+    *(WORD*)(chunk + 0x16) = 2;      // w2e (must equal)
+    *(WORD*)(chunk + 0x1a) = 1;      // triCount
+    // texture id at +0x20..+0x2f (zeros)
+    float* b0 = (float*)(chunk + 0x30);
+    b0[0] = 1; b0[1] = 2; b0[2] = 3;
+    b0[3] = 4; b0[4] = 5; b0[5] = 6;
+    float* b1 = (float*)(chunk + 0x30 + 32);
+    b1[0] = 5; b1[1] = 6; b1[2] = 7;
+    b1[3] = 8; b1[4] = 9; b1[5] = 10;
+    BYTE* after = chunk + 0x30 + 64;
+    DWORD* colors = (DWORD*)after;
+    colors[0] = 0xFFFFFFFFu; colors[1] = 0xFFFFFFFFu; colors[2] = 0xFFFFFFFFu;
+    float* uvs = (float*)(after + 12);
+    uvs[0] = 0.25f; uvs[1] = 0.75f;
+    WORD* ind = (WORD*)(after + 12 + 24);
+    ind[0] = 0; ind[1] = 0; ind[2] = 0;
+
+    EffectElementC c;
+    if (c.Setup(chunk) != TRUE) return false;
+    if (c.m_weightCount != 2 || c.m_triCount != 1) return false;
+    if (c.m_posBase[0] != b0 || c.m_posBase[1] != b1) return false;
+    if (c.m_colors != colors || c.m_uvs != uvs || c.m_indices != ind) return false;
+
+    EffectElementC bad;
+    BYTE badChunk[0x200];
+    ZeroMemory(badChunk, sizeof(badChunk));
+    *(DWORD*)(badChunk + 4) = 0x25u | ((0x200u / 16u) << 7);
+    badChunk[0x12] = 0; // invalid
+    if (bad.Setup(badChunk) != FALSE) return false;
+    return true;
+}
+
+static bool TestElementTransformHelpers()
+{
+    D3DMATRIX t;
+    D3DXMatrixTranslation((D3DXMATRIX*)&t, 10.0f, 20.0f, 30.0f);
+    float p[3];
+    TransformElementPosition(&t, 1.0f, 2.0f, 3.0f, p);
+    if (!Approx(p[0], 11.0f) || !Approx(p[1], 22.0f) || !Approx(p[2], 33.0f)) return false;
+    TransformElementPosition(NULL, 1.0f, 2.0f, 3.0f, p);
+    if (!Approx(p[0], 1.0f) || !Approx(p[1], 2.0f) || !Approx(p[2], 3.0f)) return false;
+
+    D3DXMATRIX particle, view, expected, rot, tmp, out;
+    D3DXMatrixTranslation(&particle, 1.0f, 2.0f, 3.0f);
+    BuildAltanaCamera(&view, NULL);
+    float tp0[3] = { 0, 0, 0 };
+    BuildElementANormalMatrix(&particle, &view, tp0, &out);
+    D3DXMatrixMultiply(&expected, &particle, &view);
+    for (int i = 0; i < 16; i++)
+        if (!Approx(((float*)&out)[i], ((float*)&expected)[i])) return false;
+
+    float tp[3] = { 0.2f, -0.3f, 0.4f };
+    BuildElementANormalMatrix(&particle, &view, tp, &out);
+    D3DXMatrixRotationYawPitchRoll(&rot, tp[1], tp[0], tp[2]);
+    D3DXMatrixMultiply(&tmp, &particle, &view);
+    D3DXMatrixMultiply(&expected, &tmp, &rot);
+    for (int i = 0; i < 16; i++)
+        if (!Approx(((float*)&out)[i], ((float*)&expected)[i])) return false;
+    return true;
+}
+
+static void SetupListParticle(BYTE* p, int stride, float z)
+{
+    ZeroMemory(p, stride);
+    ChanWord* w = (ChanWord*)p;
+    for (int i = 0; i < 4; i++) {
+        w[0 + i * 5].f = 1.0f;
+        w[P_DW_MATRIX + i * 5].f = 1.0f;
+    }
+    w[P_DW_SCALE].f = w[P_DW_SCALE + 1].f = w[P_DW_SCALE + 2].f = 1.0f;
+    w[P_DW_COLOR].f = w[P_DW_COLOR + 1].f = w[P_DW_COLOR + 2].f = 1.0f;
+    w[P_DW_COLOR + 3].f = 1.0f;
+    w[P_DW_RATIO].f = 0.5f;
+    w[P_DW_POS].f = 0.0f; w[P_DW_POS + 1].f = 0.0f; w[P_DW_POS + 2].f = z;
+}
+
+static bool TestRenderListSort()
+{
+    const int count = 6;
+    const int stride = PARTICLE_BASE_BYTES;
+    BYTE* buf = new BYTE[count * stride];
+    ZeroMemory(buf, count * stride);
+    SetupListParticle(buf + 0 * stride, stride, 1.0f);
+    SetupListParticle(buf + 1 * stride, stride, 3.0f);
+    SetupListParticle(buf + 2 * stride, stride, 2.0f);
+    SetupListParticle(buf + 3 * stride, stride, 9.0f);
+    ((ChanWord*)(buf + 3 * stride))[P_DW_COLOR + 3].f = 0.0f; // alpha 0
+    SetupListParticle(buf + 4 * stride, stride, 8.0f);
+    ((ChanWord*)(buf + 4 * stride))[P_DW_SCALE].f = 0.0f;
+    ((ChanWord*)(buf + 4 * stride))[P_DW_SCALE + 1].f = 0.0f;
+    ((ChanWord*)(buf + 4 * stride))[P_DW_SCALE + 2].f = 0.0f;
+    SetupListParticle(buf + 5 * stride, stride, 7.0f);
+    ((ChanWord*)(buf + 5 * stride))[P_DW_RATIO].f = 1.0f;
+
+    EffectElementRing el;
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.element = &el;
+    g.particles = buf;
+    g.particleStride = stride;
+    g.particleCap = count;
+    g.particleBytes = count * stride;
+    g.particleCount = count;
+    g.groupFlags = 0x200000u;
+    float fwd[3] = { 0.0f, 0.0f, 1.0f };
+    RenderList list;
+    BuildRenderList(&g, &list, fwd);
+    bool pass = true;
+    if (list.count != 3) pass = false;
+    if (list.count == 3) {
+        float z0 = ((ChanWord*)list.particles[0])[P_DW_POS + 2].f;
+        float z1 = ((ChanWord*)list.particles[1])[P_DW_POS + 2].f;
+        float z2 = ((ChanWord*)list.particles[2])[P_DW_POS + 2].f;
+        if (!Approx(z0, 3.0f) || !Approx(z1, 2.0f) || !Approx(z2, 1.0f)) pass = false;
+        if (!Approx(((ChanWord*)list.particles[0])[P_DW_DEPTH].f, 3.0f)) pass = false;
+        if (!Approx(((ChanWord*)list.particles[1])[P_DW_DEPTH].f, 2.0f)) pass = false;
+        if (!Approx(((ChanWord*)list.particles[2])[P_DW_DEPTH].f, 1.0f)) pass = false;
+    }
+    FreeRenderList(&list);
+    if (list.particles != NULL || list.count != 0) pass = false;
+    delete[] buf;
+    return pass;
+}
+
+static bool TestRenderListCapacity()
+{
+    const int count = 5;
+    const int stride = PARTICLE_BASE_BYTES;
+    BYTE* buf = new BYTE[count * stride];
+    ZeroMemory(buf, count * stride);
+    for (int i = 0; i < count; i++) SetupListParticle(buf + i * stride, stride, (float)i);
+    EffectElementRing el;
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.element = &el;
+    g.particles = buf;
+    g.particleStride = stride;
+    g.particleCap = count;
+    g.particleBytes = count * stride;
+    g.particleCount = count;
+    g.groupFlags = 0x200000u;
+    float fwd[3] = { 0.0f, 0.0f, 1.0f };
+    RenderList list;
+    BuildRenderList(&g, &list, fwd);
+    bool pass = true;
+    if (list.count != 5) pass = false;
+    if (list.capacity < 8) pass = false;
+    FreeRenderList(&list);
+    delete[] buf;
+    return pass;
+}
+
+static bool TestSpawn0x07()
+{
+    const int stride = PARTICLE_BASE_BYTES + 0x10;
+    BYTE* particles = new BYTE[stride];
+    ZeroMemory(particles, stride);
+    BYTE payload[48];
+    ZeroMemory(payload, sizeof(payload));
+    MakeList2Rec(payload, 0x07, 0, 32);
+    *(float*)(payload + 4) = 0.0f;
+    *(float*)(payload + 8) = 1.0f;
+    *(float*)(payload + 0x0C) = 1.0f;
+    *(float*)(payload + 0x10) = 1.0f;
+    *(float*)(payload + 0x14) = 1.0f;
+    *(float*)(payload + 0x18) = 0.0f;
+    *(float*)(payload + 0x1C) = 0.0f;
+
+    EffectGroup g;
+    ZeroMemory(&g, sizeof(g));
+    g.list[1] = payload;
+    g.payloadCopy = payload;
+    g.payloadSize = sizeof(payload);
+    g.extraBytes = 0x10;
+    g.particleStride = stride;
+    g.particleCap = 1;
+    g.particleBytes = stride;
+    g.particles = particles;
+    for (int i = 0; i < 4; i++) g.transform[i * 5] = 1.0f;
+    SpawnParticle(&g);
+    bool pass = true;
+    if (g.particleCount != 1) pass = false;
+    ChanWord* w = (ChanWord*)particles;
+    float len = sqrtf(w[P_DW_POS].f * w[P_DW_POS].f +
+                      w[P_DW_POS + 1].f * w[P_DW_POS + 1].f +
+                      w[P_DW_POS + 2].f * w[P_DW_POS + 2].f);
+    if (!Approx(len, 1.0f)) pass = false;
+    if (!Approx(ParticleExt(particles, 0)->f, 0.0f)) pass = false;
+    delete[] particles;
     return pass;
 }
 
@@ -2287,6 +3055,22 @@ int main()
     RunTest("test_timeline_0x3f_group", TestTimeline0x3fGroup);
     RunTest("test_timeline_0x3b_terminates", TestTimeline0x3bTerminates);
     RunTest("test_timeline_0x57_and_0x05", TestTimeline0x57And0x05);
+    RunTest("test_transform_table_init", TestTransformTableInit);
+    RunTest("test_runtime_external_72", TestRuntimeExternal72);
+    RunTest("test_altana_default_context", TestAltanaDefaultContext);
+    RunTest("test_altana_camera", TestAltanaCamera);
+    RunTest("test_build_particle_matrix", TestBuildParticleMatrix);
+    RunTest("test_frame_update_group_copy", TestFrameUpdateGroupCopy);
+    RunTest("test_timeline_remaining_time", TestTimelineRemainingTime);
+    RunTest("test_timeline_catch_up", TestTimelineCatchUp);
+    RunTest("test_resolve_runtime_chunk", TestResolveRuntimeChunk);
+    RunTest("test_target_schedule_0x3C", TestTargetSchedule0x3C);
+    RunTest("test_element_c_weights", TestElementCWeights);
+    RunTest("test_element_c_setup", TestElementCSetup);
+    RunTest("test_element_transform_helpers", TestElementTransformHelpers);
+    RunTest("test_render_list_sort", TestRenderListSort);
+    RunTest("test_render_list_capacity", TestRenderListCapacity);
+    RunTest("test_spawn_0x07", TestSpawn0x07);
     if (g_failures > 0) {
         printf("%d test(s) FAILED\n", g_failures);
         return 1;

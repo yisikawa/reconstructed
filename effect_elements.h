@@ -22,11 +22,12 @@ public:
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
                                 IDirect3DTexture9* overrideTex,
-                                const float* texColor, const float* texParam) = 0;
+                                const float* texColor, const float* texParam,
+                                const float* particleWeights = NULL) = 0;
     // Legacy entry point: draws with the element's own color / UV / textures.
     virtual BOOL Draw(float t)
     {
-        return DrawWithParams(NULL, t, m_color, m_uvU, m_uvV, NULL, NULL, NULL);
+        return DrawWithParams(NULL, t, m_color, m_uvU, m_uvV, NULL, NULL, NULL, NULL);
     }
     virtual BOOL ReleaseChild() { return TRUE; }
     // list2 0x3A element command (AltanaView FUN_0040d790: element vtable+4).
@@ -66,7 +67,8 @@ public:
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
                                 IDirect3DTexture9* overrideTex,
-                                const float* texColor, const float* texParam);
+                                const float* texColor, const float* texParam,
+                                const float* particleWeights);
     virtual BOOL ReleaseChild();
 
     DWORD m_field28;       // +0x28
@@ -88,7 +90,8 @@ public:
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
                                 IDirect3DTexture9* overrideTex,
-                                const float* texColor, const float* texParam);
+                                const float* texColor, const float* texParam,
+                                const float* particleWeights);
 
     BYTE* m_chunk;     // +0x4c
     WORD  m_w28;       // +0x28
@@ -102,30 +105,47 @@ public:
 class EffectElementC : public EffectElement
 {
 public:
-    EffectElementC() : m_chunk(NULL), m_chunkSize(0), m_w28(0), m_w2a(0), m_w2c(0), m_w2e(0),
-                       m_colors(NULL), m_indices(NULL), m_uvs(NULL), m_triCount(0),
-                       m_posA(NULL), m_posB(NULL), m_pTex(NULL) {}
+    EffectElementC() : m_chunk(NULL), m_chunkSize(0), m_w28(0), m_weightCount(0),
+                       m_w2c(0), m_w2e(0), m_colors(NULL), m_indices(NULL),
+                       m_uvs(NULL), m_triCount(0), m_pTex(NULL)
+    {
+        for (int i = 0; i < 4; i++) m_posBase[i] = NULL;
+    }
     virtual BOOL Setup(BYTE* chunk);
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
                                 IDirect3DTexture9* overrideTex,
-                                const float* texColor, const float* texParam);
+                                const float* texColor, const float* texParam,
+                                const float* particleWeights);
     virtual BOOL ReleaseChild() { return TRUE; }
 
-    BYTE*  m_chunk;     // +0x24
-    int    m_chunkSize; // DATHEAD.next * 16 (for safety bounds check)
-    WORD   m_w28;       // +0x28
-    WORD   m_w2a;       // +0x2a
-    WORD   m_w2c;       // +0x2c
-    WORD   m_w2e;       // +0x2e
-    DWORD* m_colors;    // +0x30
-    WORD*  m_indices;   // +0x34
-    float* m_uvs;       // +0x38
-    WORD   m_triCount;  // +0x3c
-    float* m_posA;      // +0x40
-    float* m_posB;      // +0x44
-    IDirect3DTexture9* m_pTex; // +0x14
+    BYTE*  m_chunk;
+    int    m_chunkSize;
+    WORD   m_w28;
+    int    m_weightCount; // chunk+0x12 (1..4)
+    WORD   m_w2c;         // chunk+0x14
+    WORD   m_w2e;         // chunk+0x16
+    DWORD* m_colors;
+    WORD*  m_indices;
+    float* m_uvs;
+    WORD   m_triCount;
+    const float* m_posBase[4];
+    IDirect3DTexture9* m_pTex;
 };
+
+// ElementC weighted-position helpers (AltanaView FUN_0040ca50).
+void NormalizeElementCWeights(const float* weights, int count, float out[4]);
+void BlendElementCPosition(const float* const base[4], int count,
+                           const float normWeights[4], int vertexIndex,
+                           float out[3]);
+
+// CPU world-space element helpers (design F-11/F-14).
+void TransformElementPosition(const D3DMATRIX* matrix,
+                              float x, float y, float z, float out[3]);
+void BuildElementANormalMatrix(const D3DMATRIX* particleMatrix,
+                               const D3DMATRIX* viewMatrix,
+                               const float texParam[3],
+                               D3DXMATRIX* outMatrix);
 
 // ---- colour multiply used by the ring element (AltanaView FUN_00401f70) ----
 // Per channel: min(255, (a * b) >> 7); saturates when the 16-bit product has
@@ -173,7 +193,8 @@ public:
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
                                 IDirect3DTexture9* overrideTex,
-                                const float* texColor, const float* texParam);
+                                const float* texColor, const float* texParam,
+                                const float* particleWeights);
     virtual BOOL ElementCommand(DWORD arg);
 
     int   m_sides;        // ring+0x08 (default 8)

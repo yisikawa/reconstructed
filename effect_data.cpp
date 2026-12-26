@@ -1,4 +1,5 @@
 #include "palladium.h"
+#include "effect_altana_default_context.h"
 #include "sound.h"
 #include "effect_elements.h"
 #include "effect_channel.h"
@@ -7,6 +8,34 @@ Effect* g_pEffect = NULL;
 char g_schedules[MAX_SCHEDULES][5];
 int  g_scheduleCount = 0;
 char g_selectedSchedule[5] = "";
+
+// Chunk-resolution context (no external chunk list in standalone Palladium).
+static RuntimeContext g_defaultRuntimeContext;
+static FileContext    g_defaultFileContext;
+
+// AltanaView default 'tar ' (type 0x29) transform context used by effects.
+static AltanaTransformTableOwner g_defaultAltanaTransformOwner = {
+    { 0, 0, 0, 0, 0, 0 },
+    (const GroupTransformEntry*)g_altanaDefaultTransformTable,
+    &g_altanaDefaultExternalValue,
+};
+static AltanaTransformContext g_defaultAltanaTransformContext = {
+    { 0, 0 },
+    &g_defaultAltanaTransformOwner,
+    (BYTE*)g_altanaDefaultSlots,
+    g_altanaDefaultSlotCount,
+};
+static AltanaTransformRoot g_defaultAltanaTransformRoot = {
+    { 0, 0, 0 },
+    &g_defaultAltanaTransformContext,
+};
+
+void InitAltanaDefaultContext(Effect* e)
+{
+    if (!e) return;
+    if (e->transformRoot) return;
+    e->transformRoot = &g_defaultAltanaTransformRoot;
+}
 
 // =============================================================================
 // Effect parsing / particle system / rendering
@@ -92,7 +121,40 @@ BOOL SetupMainChunk(Effect* e, BYTE* chunk)
     e->groupCount = 0;
     e->subCount   = 0;
     e->soundCount = 0;
+    e->remainingTime = 0.0f;
+    e->done = false;
+    e->targetScheduleEnabled = false;
+    if (!e->worldContext) e->worldContext = &g_defaultRuntimeContext;
+    if (!e->fileContext) e->fileContext = &g_defaultFileContext;
+    g_defaultRuntimeContext.contexts[0] = &g_defaultFileContext;
+    g_defaultRuntimeContext.contextCount = 1;
+    InitAltanaDefaultContext(e);
     return TRUE;
+}
+
+bool ResolveRuntimeChunk(RuntimeContext* w, DWORD id, int type,
+                         FileContext** outCtx, BYTE** outChunk)
+{
+    if (outCtx) *outCtx = NULL;
+    if (outChunk) *outChunk = NULL;
+    if (!w) return false;
+    int nctx = w->contextCount;
+    if (nctx > 256) nctx = 256;
+    for (int ci = 0; ci < nctx; ci++) {
+        FileContext* fc = w->contexts[ci];
+        if (!fc || !fc->chunkList || !fc->chunkList->chunks) continue;
+        int n = fc->chunkList->count;
+        for (int i = 0; i < n; i++) {
+            BYTE* c = fc->chunkList->chunks[i];
+            if (!c) continue;
+            if (*(const DWORD*)c == id && (int)(c[4] & 0x7f) == type) {
+                if (outCtx) *outCtx = fc;
+                if (outChunk) *outChunk = c;
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // find chunk type 7 with the given 4CC id (WinMain passes 'main')
@@ -367,9 +429,12 @@ static void ResolveList2Record(EffectGroup* g, BYTE* rec, int len)
         if (RecField(rec, len, 4, 4)) g->blendFlags = *(DWORD*)(rec + 4);
         break;
     case 0x30:
-    case 0x72:
-        // 0x72 external target contribution is 0 in standalone Palladium
         if (RecField(rec, len, 4, 4)) g->groundValue = *(float*)(rec + 4);
+        break;
+    case 0x72:
+        // rec+4 plus the runtime external contribution (0 when absent).
+        if (RecField(rec, len, 4, 4))
+            g->groundValue = *(float*)(rec + 4) + GetAltanaExternalValue(g) * 0.25f;
         break;
     case 0x4F: {
         if (!RecField(rec, len, 8, 4)) break;
@@ -475,6 +540,9 @@ EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk,
     EffectGroup* child = new EffectGroup();
     ZeroMemory(child, sizeof(EffectGroup));
     child->depth = parent->depth + 1;
+    child->runContext = parent->runContext;
+    // Set before loading so dormant children skip loader transform init.
+    child->transformFromParent = dormant;
     // AltanaView FUN_0040d5a0 param_3 sets both +0x50/+0x58: list2
     // 0x44/0x53/0x6A children receive the parent particle lifetimeSec, while
     // list4 0x01 / list2 0x3C children are created dormant (+0x58 = -4.0,
@@ -489,8 +557,11 @@ EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk,
     if (dormant) {
         child->transformFromParent = true; // AltanaView +0x5d = 1
         child->noAutoEnd = true;           // AltanaView +0x5c = 1
-    } else if (child->flag79 && child->lifetimeSec != 0.0f) {
-        child->noAutoEnd = true;
+        child->spawnTimerSec = 0.0f;
+        child->spawnNextSec = -4.0f;       // AltanaView +0x58 = -4.0
+    } else {
+        // AltanaView F-09: child+0x5c = parent+0x5e (list4 0x05).
+        child->noAutoEnd = parent->persistParticles;
     }
     parent->children[parent->childCount++] = child;
     return child;
@@ -561,6 +632,7 @@ BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk)
     }
 
     g->chunk = chunk;
+    g->headerFlags = *(const DWORD*)(chunk + 0x10);
     g->payloadSize = chunkSize - 0x90;
     g->payloadCopy = new BYTE[g->payloadSize];
     memcpy(g->payloadCopy, chunk + 0x90, g->payloadSize);
@@ -587,11 +659,16 @@ BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk)
     WalkList(g, 1, PASS_CHILDREN);
     WalkList(g, 3, PASS_CHILDREN);
 
-    // AltanaView +0x5c = (chunk[0x79] == 0x10) && lifetime != 0
-    g->noAutoEnd = g->flag79 && g->lifetimeSec != 0.0f;
+    // AltanaView +0x5c = (chunk[0x79] == 0x10), cleared when lifetime == 0.
+    if (g->lifetimeSec == 0.0f) g->flag79 = false;
+    g->noAutoEnd = g->flag79;
+
+    // AltanaView FUN_0040e580: loader/build transform initialization.
+    InitGroupTransform(g);
 
     // particle buffer allocation (after layout and children are known)
-    g->spawnTimerSec = 0.0f;
+    g->spawnTimerSec = g->durationSec; // group+0x50
+    g->spawnNextSec = g->durationSec;  // group+0x58
     g->particleCap = MAX_GROUP_PARTICLES;
     g->particleBytes = g->particleCap * g->particleStride;
     g->particles = new BYTE[g->particleBytes];
@@ -617,6 +694,7 @@ void CreateEffectGroup(Effect* e, int duration, int id)
     EffectGroup* g = new EffectGroup();
     ZeroMemory(g, sizeof(EffectGroup));
     g->durationSec = (float)duration / 60.0f;
+    g->runContext = e;
     e->groups[e->groupCount++] = g;
     LoadEffectGroup(g, e->file, id);
 

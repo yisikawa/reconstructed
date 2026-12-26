@@ -126,6 +126,69 @@ struct SoundElement
 #define MAX_GROUP_PARTICLES 1024
 #define MAX_EFFECT_CHILDREN 256
 
+// AltanaView file/world context chain. FileContext/RuntimeContext are used
+// only for chunk resolution; group transforms and 0x72 external values follow
+// the Effect::transformRoot chain below. Callers must tolerate NULL members at
+// every level.
+struct ChunkList
+{
+    BYTE** chunks;
+    int count;
+};
+
+struct FileContext
+{
+    ChunkList* chunkList;
+};
+
+// AltanaView transform context chain (Effect::runContext -> transformRoot ->
+// transformContext -> owner). Layouts mirror the AltanaView structures.
+struct GroupTransformEntry;
+
+struct AltanaTransformTableOwner
+{
+    int reserved[6];
+    const GroupTransformEntry* entries;
+    const float* externalValue;
+};
+
+struct AltanaTransformContext
+{
+    int reserved[2];
+    AltanaTransformTableOwner* owner;
+    BYTE* slotsBase;
+    int slotCount;
+};
+
+struct AltanaTransformRoot
+{
+    int reserved[3];
+    AltanaTransformContext* transformContext;
+};
+
+struct RuntimeContext
+{
+    FileContext* contexts[256];
+    int contextCount;
+};
+
+// Depth-sorted particle pointers built once before a group is drawn.
+struct RenderList
+{
+    BYTE** particles;
+    int count;
+    int capacity;
+};
+
+#pragma pack(push, 1)
+struct GroupTransformEntry
+{
+    BYTE slotIndex;          // +0x00
+    BYTE reserved[0x0d];     // +0x01..+0x0d
+    float tx, ty, tz;        // +0x0e, +0x12, +0x16
+};
+#pragma pack(pop)
+
 struct EffectGroup
 {
     // Source chunk (read-only, inside DAT) and owned copy of chunk+0x90..end
@@ -154,7 +217,8 @@ struct EffectGroup
     float  groundValue;
     float  transform[16];
     float  frameAccum;
-    float  spawnTimerSec;
+    float  spawnTimerSec;          // AltanaView group+0x50
+    float  spawnNextSec;           // AltanaView group+0x58
     int    spawnCounter;
     bool   dying;
     bool   noAutoEnd;               // AltanaView group+0x5c (never auto-ends)
@@ -173,6 +237,13 @@ struct EffectGroup
     // by list2 0x44 / 0x3C and list3 0x25 (AltanaView stores this at group+0xa0).
     BYTE   particleState[0x108];
     bool   hasParticleState;
+    // AltanaView loader context (timeline Effect) / follow target state.
+    Effect* runContext;
+    DWORD  headerFlags;             // group chunk +0x10
+    void*  followTarget;            // NULL in Palladium (no follow object)
+    float  followPosOffset[3];
+    float  followRotAdd[3];
+    float  followScaleMul[3];
 };
 
 inline BYTE* ParticleAt(EffectGroup* g, int i) { return g->particles + i * g->particleStride; }
@@ -193,6 +264,14 @@ struct Effect
     SoundElement* sounds[MAX_EFFECT_CHILDREN]; // +0x824
     int          soundCount;    // +0xc24
     int          frame;         // +0xc28
+    RuntimeContext* worldContext;
+    FileContext*    fileContext;
+    Effect*         parentTimeline;
+    float           startTimeSec;
+    bool            targetScheduleEnabled;
+    float           remainingTime;
+    bool            done;
+    AltanaTransformRoot* transformRoot;
 };
 
 // Effect names loaded from effect_renew.txt
@@ -230,8 +309,10 @@ union ChanWord { DWORD u; float f; const void* p; };
 #define P_DW_SCALE    0x26
 #define P_DW_COLOR    0x29
 #define P_DW_UV       0x2D
+#define P_DW_WEIGHTS  0x2F
 #define P_DW_TEXCOLOR 0x33
 #define P_DW_TEXPARAM 0x37
+#define P_DW_DEPTH    0x3A
 #define P_DW_AGE      0x3B
 #define P_DW_RATIO    0x3C
 #define P_DW_GROUP    0x40
@@ -307,6 +388,9 @@ void CleanUpD3D(void);
 IDirect3DTexture9* FindCachedTexture(const void* id16);
 BOOL RegisterTextureChunk(BYTE* payload);
 void RenderFrame(void);
+bool BuildAltanaCamera(D3DXMATRIX* outView, D3DXMATRIX* outProj);
+bool GetEffectViewMatrix(D3DXMATRIX* outView);
+void GetDefaultCameraForward(float out[3]);
 
 // sound
 BOOL InitSoundDS(HWND hwnd);
@@ -321,6 +405,7 @@ void SpawnSoundElement(Effect* e, int maxTime, int id);
 void FreeGroupData(EffectGroup* g);
 BOOL FreeEffect(Effect* e);
 BOOL SetupMainChunk(Effect* e, BYTE* chunk);
+void InitAltanaDefaultContext(Effect* e);
 BOOL FindMainChunk(Effect* e, FFXIFile* file, DWORD id);
 void SpawnSubEffect(Effect* e, int param, int id);
 void EnumerateSchedules(FFXIFile* file);
@@ -334,12 +419,25 @@ void CreateEffectGroup(Effect* e, int duration, int id);
 
 // effect_runtime
 void SpawnParticle(EffectGroup* g);
-void ParticleFrameUpdate(EffectGroup* g, BYTE* p, float dt);
+BOOL ParticleFrameUpdate(EffectGroup* g, BYTE* p, float dt);
 void GroupUpdate(EffectGroup* g, float dt);
 void SyncChildTransform(EffectGroup* child, const float parentTransform[16]);
 BOOL DrawEffectGroup(EffectGroup* g);
 BOOL UpdateEffectFrame(Effect* e);
 BOOL DrawEffectFrame(Effect* e);
+const GroupTransformEntry* GetAltanaTransformEntry(EffectGroup* g, int index);
+const D3DXMATRIX* GetAltanaSlotMatrix(EffectGroup* g, BYTE slotIndex);
+float GetAltanaExternalValue(EffectGroup* g);
+void BuildGroupTransform(EffectGroup* g, const GroupTransformEntry* entry,
+                         const D3DXMATRIX* slot, D3DXMATRIX* out);
+void InitGroupTransform(EffectGroup* g);
+void GetCameraBasisAndEye(D3DXMATRIX* basis, float eye[3]);
+void BuildParticleMatrix(EffectGroup* g, BYTE* p, bool viewBasis, bool groundCorrection);
+bool ResolveRuntimeChunk(RuntimeContext* w, DWORD id, int type,
+                         FileContext** outCtx, BYTE** outChunk);
+void BuildRenderList(EffectGroup* g, RenderList* list,
+                     const float cameraForward[3]);
+void FreeRenderList(RenderList* list);
 
 // panel
 void PositionEffectPanel(void);
