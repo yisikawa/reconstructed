@@ -146,12 +146,12 @@ BOOL RegisterTextureChunk(BYTE* payload)
 // AltanaView fixed camera (captured runtime matrices).
 bool BuildAltanaCamera(D3DXMATRIX* outView, D3DXMATRIX* outProj)
 {
-    D3DXVECTOR3 eye(2.252995f, -1.49013f, 0.678575f);
+    D3DXVECTOR3 eye(3.752995f, -1.49013f, 0.678575f);
     D3DXVECTOR3 fwd(-0.938802f, 0.20173f, -0.279194f);
     D3DXVECTOR3 at = eye + fwd;
     D3DXVECTOR3 up(-0.193363f, -0.979449f, -0.057504f);
     if (outView) D3DXMatrixLookAtRH(outView, &eye, &at, &up);
-    if (outProj) D3DXMatrixPerspectiveFovRH(outProj, 1.0f, 1.21875f, 0.125f, 64.0f);
+    if (outProj) D3DXMatrixPerspectiveFovRH(outProj, 1.0f, 800.0f / 600.0f, 0.125f, 64.0f);
     return true;
 }
 

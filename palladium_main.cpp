@@ -221,8 +221,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     g_hwndMain = CreateWindowExA(0, "Palladium", "FFXIエフェクトビュア",
                                  WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                                 0x280, 0x1e0, NULL, NULL, hInstance, NULL);
+                                 800, 600, NULL, NULL, hInstance, NULL);
     MSG msg;
+
     ZeroMemory(&msg, sizeof(msg));
     if (!g_hwndMain) {
         return (int)msg.wParam;

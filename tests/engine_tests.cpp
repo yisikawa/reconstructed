@@ -2464,16 +2464,16 @@ static bool TestAltanaCamera()
     D3DXMATRIX view, proj;
     if (!BuildAltanaCamera(&view, &proj)) return false;
     bool pass = true;
-    if (!Approx(proj._11, 1.501938f) || !Approx(proj._22, 1.830488f)) pass = false;
+    if (!Approx(proj._11, 1.372866f) || !Approx(proj._22, 1.830488f)) pass = false;
     if (!Approx(proj._33, -1.001957f) || !Approx(proj._34, -1.0f)) pass = false;
     if (!Approx(proj._43, -0.125245f)) pass = false;
-    if (!Approx(view._41, -0.008192f) || !Approx(view._42, -0.984841f) ||
-        !Approx(view._43, -2.605192f)) pass = false;
+    if (!Approx(view._41, 0.419390f) || !Approx(view._42, -0.694790f) ||
+        !Approx(view._43, -4.013391f)) pass = false;
 
     D3DXMATRIX basis, vrot;
     float eye[3];
     GetCameraBasisAndEye(&basis, eye);
-    if (!Approx(eye[0], 2.252995f) || !Approx(eye[1], -1.49013f) ||
+    if (!Approx(eye[0], 3.752995f) || !Approx(eye[1], -1.49013f) ||
         !Approx(eye[2], 0.678575f)) pass = false;
     memcpy(&vrot, &view, sizeof(vrot));
     vrot._41 = vrot._42 = vrot._43 = 0.0f;
@@ -2486,7 +2486,7 @@ static bool TestAltanaCamera()
         !Approx(prod._23, 0.0f) || !Approx(prod._32, 0.0f)) pass = false;
     D3DXMATRIX inv;
     if (D3DXMatrixInverse(&inv, NULL, &view)) {
-        if (!Approx(inv._41, 2.252995f) || !Approx(inv._42, -1.49013f) ||
+        if (!Approx(inv._41, 3.752995f) || !Approx(inv._42, -1.49013f) ||
             !Approx(inv._43, 0.678575f)) pass = false;
     } else pass = false;
     float fwd[3];
