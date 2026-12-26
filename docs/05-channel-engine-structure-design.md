@@ -4,6 +4,7 @@
 - 状態: Draft
 - 入力設計書: `superpowers/specs/2026-12-24-palladium-channel-engine-design.md`
 - 関連文書: `04-channel-engine-functional-design.md`
+- 正参照: `altanaview-effect-structure-design.md`（AltanaView 実装解析）
 - 対象: `D:\projects\Palladium`（Win32 / C++ / Direct3D 9）
 
 本書は入力設計書に基づく**目標構造**を記述する。実装状態や未実装箇所の確認は
@@ -105,7 +106,7 @@ DAT バッファは読み取り専用で、レコードへのポインタ書き�
 | `runContext` | ファイル／ワールド文脈への参照（AltanaView `group+0x08` 相当）。変換テーブルと `0x72` の参照元 |
 | `file` | 参照 DAT（共有 DAT 由来の要素は個別に元ファイルを保持） |
 | `id`, `depth` | グループ ID、子の再帰深さ |
-| `headerFlags` | type 5 ヘッダ `chunk+0x10` の DWORD。bit0-1 で変換テーブル index シフト、bit3 で変換リセット抑止 |
+| `headerFlags` | type 5 ヘッダ `chunk+0x10` の DWORD。bit0-1 で変換テーブル index シフト、bit3 で変換リセット抑止および `f8b0` の粒子先頭変換乗算条件 |
 | `durationSec` | 生成時に呼び出し元から渡される持続時間 |
 | `spawnPeriodSec`, `spawnCount`, `flag79` | type 5 ヘッダ由来のスポーン設定 |
 | `extraBytes`, `particleStride`, `lifetimeSec` | type 1 レコード由来の粒子レイアウト |
@@ -148,9 +149,9 @@ DAT バッファは読み取り専用で、レコードへのポインタ書き�
 | `0x00000200` | `f8b0` のオイラー式を別式へ |
 | `0x000000c0` | `0xc0`: カメラ方向との直交基底、`0x40`: 前フレーム差分による基底、`0x80` 等: 単位行列相当 |
 | `0x00001000` | bit12: `ZWRITEENABLE` 有効／無効 |
-| `0x00004000` | `f8b0` で `0x45d694` の一部成分を置換して乗算 |
+| `0x00004000` | `f8b0` で `0x45d694` の成分 1,4,6,9 を 0、成分 5 を 1.0 に置換して乗算 |
 | `0x00020000` | グループ変換初期化で `0x45d694` を前乗算 |
-| `0x00800000` | `f4b0` の粒子先頭 `0x00..0x0F` 更新コピーを抑止 |
+| `0x00800000` | `f4b0` の粒子先頭 `0x00..0x0F` 更新コピーを抑止（`e650` の生成時コピーには適用されない） |
 | `0x01000000` | `0x55` override テクスチャによる 2 パス描画 |
 | `0x00100000` | 共有デフォルトテクスチャへ差し替え |
 | `0x00200000` | `f8b0` の ground 補正を無効化 |
@@ -166,7 +167,7 @@ DAT バッファは読み取り専用で、レコードへのポインタ書き�
 | DWORD オフセット | 内容 |
 |---|---|
 | `0x00..0x0F` | グループ変換コピー。生成時は追従対象 NULL なら複製し、毎フレーム更新時は追従対象 NULL かつ `groupFlags & 0x00800000 == 0` のとき更新する（詳細は §3.8） |
-| `0x10..0x1F` | 描画用 4×4 パーティクル行列（`BuildParticleMatrix` が構築） |
+| `0x10..0x1F` | 描画用 4×4 パーティクル行列（描画準備 `FUN_0040e300` 相当の `BuildRenderList` が `BuildParticleMatrix` で構築。`ParticleFrameUpdate` では構築しない） |
 | `0x20..0x22` | position（相対座標。生成時は 0、anchor は行列構築時に加算） |
 | `0x23..0x25` | rotation XYZ |
 | `0x26..0x28` | scale XYZ（既定 1.0） |
@@ -420,7 +421,8 @@ AltanaView `FUN_0040e300` が構築する描画順リスト。Palladium でも�
 | `count` (`+0x04`) | 登録件数 |
 | `capacity` (`+0x08`) | 配列容量。不足時は最低 4、その後 2 倍に拡張 |
 
-- 可視条件（alpha > 0、scale のいずれか非 0、ratio < 1）を満たす粒子だけを登録する。
+- `group->element` が NULL なら何もしない（`FUN_0040e300`）。
+- 可視条件（alpha > 0、scale のいずれかの成分が非 0、ratio < 1）を満たす粒子だけを登録する。
 - 深度キーは `depth = dot(particleMatrix.translation, cameraForward)`。
   `cameraForward` は AltanaView `0x45d6ec..0x45d6f4`。
 - キーは `particle[0x3A]` に保存し、`RenderList` へ**降順**で二分探索挿入する。
@@ -503,13 +505,14 @@ LoadEffect
   エレメント生成（kind `0x0B/0x0E/0x1D/0x3D/0x24`）
 - list2 `0x1E`: `blendFlags`
 - キーフレームバインド: type `0x19` の `chunk+0x10` を `rec+8` に格納
-- `0x3A`: エレメントの `ElementCommand` を呼ぶ
+- `0x3A`: エレメントの `ElementCommand` を呼ぶ（AltanaView は `(*(element->vtable+4))(rec+4)` を NULL チェックなしで呼ぶ。Palladium は防御のため NULL 時はスキップ）
 - `0x4F`: type `0x3E` 点テーブル解決（現在 DAT → 共有 DAT）
 - `0x55`: type `0x20` テクスチャ登録
 - `0x30` / `0x72`: `groundValue` 設定（`0x72` は文脈経由の外部値×0.25 を加算）
 - `0x3C`: 休眠子グループ生成（`+0x58=-4.0`, `+0x5c=1`, `+0x5d=1`）
 - `0x44` / `0x53` / `0x6A`: 子チャンクポインタ解決
-- list4 `0x01`: 休眠子グループ生成、list4 `0x05`: `persistParticles = true`
+- list4 `0x01`: 休眠子グループ生成（`+0x58=-4.0`, `+0x5c=1`, `+0x5d=1`）、
+  list4 `0x05`: `persistParticles = true`
 - 末尾（`group+0x5d == 0 && followTarget == NULL` のときだけ）:
   変換テーブルから `T = Translation(entry+0x0e/+0x12/+0x16)` と
   `slot = [ctx+0x0c] + 0x28 + entry.byte0 * 0xa8` を作り、
@@ -599,17 +602,24 @@ ParticleFrameUpdate(g, p, dt)
   ├─ list3 を走査:
   │    0x02/05/08: チャンネル×fdt を pos/rot/scale へ加算
   │    0x03/06/09: チャンネルへ値×fdt を加算
-  │    0x0F–0x21: EvalKeyframe（回転は factor π）
+  │    0x0F–0x21: EvalKeyframe で p[type+0x11] へ（回転 0x12–0x14 は factor π）
   │    0x25: 親固定部を子の状態へコピー（子 transform は変更しない）
   │    0x27/28: UV += 値×fdt
   │    0x2C: チャンネル *= 値^fdt
-  │    0x35–0x37: EvalKeyframe（テクスチャパラメータ、factor 1）
+  │    0x35–0x37: EvalKeyframe で p[type+2]（0x37–0x39）、factor 1
   │    0x33/0x46: 子の変換を BuildParticleMatrix で更新
-  │                （0x33 は arg3=0、0x46 は arg3=1）
+  │                （0x33 は arg3=0、0x46 は arg3=1、arg4=0。結果は child+0x60。
+  │                 子ポインタ NULL なら何もしない）
   ├─ dtEff != 0 なら p[0x3D..0x3F] = pos - oldPos
   ├─ p[0x3B] = newAge, p[0x3C] = ratio
   └─ return alive
 ```
+
+`ParticleFrameUpdate` は粒子自身の描画行列を構築しない。`BuildParticleMatrix` を
+呼ぶのは `0x33/0x46` の子変換更新のみである。粒子自身の行列は §5.6 の
+RenderList 構築（`FUN_0040e300` 相当）で
+`BuildParticleMatrix(g, p, arg3=groupFlags&1, arg4=1)` により `particle+0x40` に
+構築される。AltanaView `FUN_0040f4b0` も粒子自身の描画行列は作らない。
 
 ### 5.5 期限切れフロー
 
@@ -621,7 +631,7 @@ HandleParticleExpiry(g, p, overrun)
   │    SpawnChildBatch(child, overrun)（AltanaView FUN_0040e600）
   ├─ g->persistParticles:
   │    p[0x3C] = 0, p[0x3B] = 0
-  │    回転 0x23..0x25 -= 整数部(rot/2π) * 2π
+  │    回転 0x23..0x25 -= 整数部(rot/2π) * 2π（整数部は FUN_0044c55c で取得）
   │    UV 0x2D/0x2E -= 整数部
   │    list2 のキーフレームバインド（0x21–0x2F/0x33–0x36/0x59–0x5B）を走査し
   │      ext[ch+1] に rec+8 のキーフレーム先頭を再設定
@@ -643,7 +653,8 @@ DrawEffectGroup(g)
   │    CULLMODE は変更しない
   │    0x100000: 共有デフォルトテクスチャへ差し替え
   ├─ RenderList 構築（FUN_0040e300 相当、描画前に 1 回）:
-  │    可視粒子（alpha > 0、scale != 0、ratio < 1）について
+  │    group->element == NULL なら何もしない
+  │    可視粒子（alpha > 0、scale のいずれかの成分が非 0、ratio < 1）について
   │      BuildParticleMatrix(g, p, arg3 = groupFlags & 1, arg4 = 1)
   │      depth = dot(M[3][0..2], cameraForward 0x45d6ec..0x45d6f4)
   │      particle[0x3A] = depth
@@ -653,12 +664,12 @@ DrawEffectGroup(g)
   │    D3DTS_WORLD は単位行列のまま
   └─ RenderList の順に各粒子を描画:
        粒子行列 particle+0x40 は e300 で構築済みのものを使用
-       色乗算・UV オフセットを計算
+       色・UV オフセットはキーフレーム更新済みの粒子フィールドから計算
        エレメントは頂点位置を CPU で TransformCoord(vertex, particleMatrix)
        して world 座標に変換してから提出する
        element->DrawWithParams(&particleMatrix, ratio, colorMul, uvU, uvV, NULL, NULL, NULL)
        if (groupFlags & 0x01000000) && overrideTex && element が ElementA:
-         DESTBLEND=ONE, ZWRITEENABLE=FALSE, ZENABLE維持で
+         ALPHABLENDENABLE=1, DESTBLEND=ONE, ZWRITEENABLE=FALSE, ZENABLE=FALSE で
          DrawWithParams(..., overrideTex, texColor, texParam)
   └─ 描画後: レンダーステート・状態を復元
 ```
@@ -698,8 +709,8 @@ UpdateEffectFrame(e)
   │            parent=this のサブスケジュール生成後に現在を終了
   │      0x05: 特殊アクション。type 0x2B は Palladium エンジン対象外
   │            （ModelTest 側で扱う）なので時刻送りのみ
-  │      0x3D/0x3E: 0x3E まで読み飛ばし
-  │      0x69: 終端(type 0)まで読み飛ばして終了
+  │      0x3D: 後続の 0x3E まで読み飛ばし（0x3E 自体に個別処理はない）
+  │      0x69: type 0 まで読み飛ばして終了
   │      音イベント 0x0A/0x0B/0x4A/0x53/0x60
   │      その他: 個別処理なし
   │    残り時間 += delta
@@ -740,11 +751,66 @@ EvalKeyframe(cursor, dest, oldRatio, newRatio, factor)
                  / (nextTime - prevTime) + curVal
 ```
 
+#### キーフレームから粒子行列・エレメントへの対応
+
+AltanaView では、キーフレーム補間 `FUN_0040f820` 自体は行列を作らず、
+`FUN_0040f4b0` の list3 処理で粒子スカラーフィールドへ書き込む。
+その値が `FUN_0040e300` の描画準備で `FUN_0040f8b0` に渡され、
+`D3DXMATRIX` に変換されてエフェクトモデルへ適用される。
+
+| キーフレーム更新型 | 書き込み先 (DWORD) | 粒子フィールド | 変換後の用途 |
+|---|---|---|---|
+| `0x0F/0x10/0x11` | `0x20/0x21/0x22` | `pos.x/y/z` | `anchor+pos` → `P_world` |
+| `0x12/0x13/0x14` | `0x23/0x24/0x25` | `rot.x/y/z`（factor π） | `R = Rz*Ry*Rx` |
+| `0x15/0x16/0x17` | `0x26/0x27/0x28` | `scale.x/y/z` | `S = Scaling` → `S*R` / `R*S` |
+| `0x18/0x19/0x1A/0x1B` | `0x29/0x2A/0x2B/0x2C` | `color.r/g/b/a` | 描画色・可視判定 |
+| `0x1C/0x1D` | `0x2D/0x2E` | `uv.u/v` | 頂点 UV オフセット |
+| `0x1E–0x21` | `0x2F–0x32` | ElementC 重み | 頂点位置の重み付き合成 |
+| `0x35/0x36/0x37` | `0x37/0x38/0x39` | `texParam` | ElementA 2 パス目の回転行列 |
+
+処理順序:
+
+1. `FUN_0040f4b0` が list3 のキーフレーム更新（`0x0F–0x21`、`0x35–0x37`）を実行し、
+   `particle[type+0x11]`（または `0x35–0x37` は `particle[type+2]`）へ補間値を書く。
+   `FUN_0040f4b0` 内の `FUN_0040f8b0` 呼び出しは `0x33/0x46` の子グループ行列更新だけで、
+   粒子自身の描画行列はここでは作らない。
+2. `FUN_0040e300` が可視粒子ごとに
+   `FUN_0040f8b0(group, particle, particle+0x40, arg3=groupFlags&1, arg4=1)`
+   を呼び、キーフレーム更新後の `pos/rot/scale` から `D3DXMATRIX` を構築する。
+   `R = Rz(rot.z) * Ry(rot.y) * Rx(rot.x)`、`S = Scaling(scale)`、
+   `local = (groupFlags & 2) ? R*S : S*R`。
+   `P_world = TransformCoord(anchor+pos, particle[0x00..0x0F])` を計算し、
+   カメラ基底・ground 補正を適用して `particle+0x40` に書き込む。
+3. `FUN_0040e460` のグループ描画が、粒子行列 `particle+0x40` を使って
+   エレメントの vtable+8（ElementA/B/C/Ring の Draw）を呼ぶ。
+   各エレメントは頂点位置を
+   `D3DXVec3TransformCoord(vertex, particle+0x40)` で CPU 変換し、
+   `D3DTS_WORLD` は単位行列のまま固定機能の view/projection へ渡す。
+4. キーフレーム値から行列への変換は `FUN_0040f8b0`（§6.1）が担当するため、
+   `EvalKeyframe` の補間結果を直接 `D3DXMATRIX` として扱ってはならない。
+   粒子行列は「キーフレームで更新されたスカラーフィールド」を入力として
+   `e300 → f8b0 → element draw` の順で生成・適用される。
+
+Shell でキーフレームが駆動する主な行列要素（AltanaView 構造設計書 §3.5）:
+
+- `m3rz` → `0x14` → `rot.z`（回転行列 `Rz`）
+- `m3sx`/`m2sx`/`p3sx` → `0x15/0x16` → `scale.x/y`（スケール行列 `S`）
+- `s0rx` → `0x35` → `texParam`（ElementA 2 パス目の `particleMatrix*view*RotationYawPitchRoll`）
+- `m1ca`/`m0ca`/`h0ca`/`b1ca`/`b0ca`/`s0ca`/`p3ca`/`t1ca`/`y0ca` → アルファ（可視判定・描画色）
+- `b0sv` → `0x1D` → `uv.v`（UV オフセット）
+- `m0cr`/`m0cg`/`y0cr` → 色成分（描画色）
+
 ---
 
 ## 6. 行列・座標設計
 
 ### 6.1 AltanaView の行列構築（目標仕様）
+
+呼び出し元: `FUN_0040e300` は可視粒子ごとに
+`FUN_0040f8b0(group, particle, particle+0x40, arg3=groupFlags&1, arg4=1)` を呼ぶ。
+`FUN_0040f4b0` は `0x33/0x46` の子グループ変換更新でのみ `FUN_0040f8b0` を呼び、
+粒子自身の描画行列は構築しない。入力は §5.8 のキーフレームで更新された
+粒子スカラーフィールド（`pos/rot/scale`）である。
 
 `FUN_0040f8b0(particle, group, out, arg3, arg4)`:
 
@@ -762,7 +828,8 @@ EvalKeyframe(cursor, dest, oldRatio, newRatio, factor)
 
 1. 回転 `R`:
    - `groupFlags & 0x200 == 0`: `Rz(rot.z) * Ry(rot.y) * Rx(rot.x)`。
-   - `groupFlags & 0x200 != 0`: 別のオイラー式。
+   - `groupFlags & 0x200 != 0`: 別のオイラー式（`z` 回転行列と `y` 回転行列を
+     先に組み、スケールとの積算順を `groupFlags & 2` で選ぶ）。
 2. スケール `S` を作り、`groupFlags & 2` なら `R * S`、それ以外は `S * R`。
 3. `T = anchor + pos`。
 4. `groupFlags & 0xF == 0xD`:
@@ -831,6 +898,9 @@ EvalKeyframe(cursor, dest, oldRatio, newRatio, factor)
   固定の LH カメラや 4:3 固定 aspect のままでは画面位置・大きさ・奥行きが一致しない。
 - `BuildParticleMatrix(g, p, arg3, arg4)` が上記の回転・スケール・
   `P_world = TransformCoord(anchor+pos, particleMatrix)`・カメラ基底・ground 補正を実装する。
+  - 入力は §5.8 のキーフレームで更新された `pos/rot/scale` フィールドで、
+    描画準備 `FUN_0040e300` から `arg3 = groupFlags & 1`、`arg4 = 1` で呼ばれる。
+    `ParticleFrameUpdate` は粒子自身の描画行列を構築しない。
   - 位置・頂点は `D3DXVec3TransformCoord`（w=1、平行移動を含む）。
   - 方向ベクトル（`0x40` の前フレーム差分など）は `D3DXVec3TransformNormal`
     （w=0、線形部のみ）を使う。
@@ -871,6 +941,9 @@ Palladium を「3D 描画」にするため、AltanaView と同じ D3D9 固定�
   - ElementC: 24 バイトの `SimpleVertex`（`XYZ | DIFFUSE | TEX1`）。
   - Ring: FVF `0x42`（`XYZ | DIFFUSE`、16 バイト）の三角形ストリップ。
 - 描画前後で `CreateStateBlock` によりデバイス状態を保存・復元する。
+- AltanaView は固定機能ライト `0x45d710`（`D3DLIGHT9`）を `SetLight(0, ...)` で設定し、
+  `D3DTS_VIEW` / `D3DTS_PROJECTION` と併せて描画後に復元する。Palladium も同等に
+  固定機能 T&L のライトを設定する。
 
 #### 2. カメラ（view / projection / viewport）
 
@@ -909,8 +982,8 @@ Palladium を「3D 描画」にするため、AltanaView と同じ D3D9 固定�
 
 #### 5. 深度ソート・描画ステート
 
-- 描画前に `FUN_0040e300` 相当で RenderList を構築する。
-  - 可視条件: `alpha > 0`、scale いずれか非 0、ratio `< 1`。
+- 描画前に `FUN_0040e300` 相当で RenderList を構築する（`element == NULL` なら何もしない）。
+  - 可視条件: `alpha > 0`、scale のいずれかの成分が非 0、ratio `< 1`。
   - 深度キー: `dot(particleMatrix.M[3][0..2], cameraForward)`。
   - 深度キー降順で RenderList に挿入し、その順で描画する。
 - グループごとに AltanaView と同じ描画ステートを設定する。
@@ -920,7 +993,8 @@ Palladium を「3D 描画」にするため、AltanaView と同じ D3D9 固定�
     `DESTBLEND` を bit2 で `ONE`/`INVSRCALPHA`、`SRCBLEND = SRCALPHA`
   - カリング、テクスチャステージ、フィルタ設定。
 - 2 パス目（`groupFlags & 0x01000000` かつ override テクスチャ）は
-  `DESTBLEND = ONE`、`ZWRITEENABLE = FALSE` で再描画する。
+  `ALPHABLENDENABLE = TRUE`、`DESTBLEND = ONE`、`ZWRITEENABLE = FALSE`、
+  `ZENABLE = FALSE` で再描画する（ElementA のみ実処理、B/C/Ring は no-op）。
 
 #### 6. 座標系の帰結
 
@@ -1020,13 +1094,15 @@ AltanaView の解析状況と Palladium の実装状況を分離して記録す�
 
 ### 10.1 AltanaView 解析上の未確定
 
-- なし。
+- 構造上の未確定はなし。
   - 汎用チャンネルエフェクトエンジンに必要な AltanaView 側の構造・条件・式は
     §2〜§6 で確定済み。
   - type `0x2B`（WorldAnimation）は Palladium エンジン対象外
     （`D:\projects\ModelTest` 側で扱う）。
   - カタログ件数（`0x55` 324 件、op `0x03` 13,103 件）は入力データ照合の残数であり、
     コード分岐の未解析ではない。
+  - 残るのは `0x72` 外部値の実行時確認、`0xc0`/`0x40` 基底の表示上の軸符号、
+    Shell 同刻画像など実行時値・表示の確認のみ（AltanaView 構造設計書 §7.1）。
 
 ### 10.2 Palladium 実装待ち（設計は確定済み）
 
@@ -1055,9 +1131,8 @@ AltanaView の解析状況と Palladium の実装状況を分離して記録す�
 
 1. **Shell 画像比較**: UI 遅延・スケジュール既定値修正後の手順で再撮影し、
    ベースラインを更新する。
-2. **キーフレームチャンネルのスロット重複**: Shell `mah2` の list2 `0x2B`/`0x2C` が
-   同一 channel 3 を指す件。AltanaView は後勝ちで `ext[ch+1]` カーソルも同時に
-   上書きする。実機画像で再確認する。
+2. **`0xc0`/`0x40` 基底の表示上の軸符号**: コード上の外積・列順は確定済み。
+   AltanaView 実機画像で最終確認する。
 3. **ring の実機比較**: AltanaView との画像比較が必要。
 
 ### 10.5 旧 §10 から整理済み
@@ -1066,6 +1141,9 @@ AltanaView の解析状況と Palladium の実装状況を分離して記録す�
   起動タイミングは F-09 と §5.3〜§5.5 で定義済み。
 - **タイムライン op 詳細**: `0x3F/0x3B/0x57` は §5.7 と AltanaView 構造設計書 §4.1 で確定。
 - **WorldAnimation / op `0x05`**: type `0x2B` は Palladium エンジン対象外。
+- **Shell `mah2` のキーフレームチャンネル**: list2 `0x2B` は ch3（`m0cg`）、
+  `0x2D` は ch0（`m0ca`）で同一チャンネル重複は存在しない
+  （AltanaView 構造設計書 §7.2・56.DAT 実データ確認）。
 
 ---
 

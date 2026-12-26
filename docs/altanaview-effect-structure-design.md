@@ -590,6 +590,52 @@ list3 の処理:
    - `out.translation -= g * (cameraEye - P_world) / len`
      （正規化済みカメラ方向ベクトル×g を減算）。
 
+#### キーフレームから粒子行列・エフェクトモデルへの対応
+
+AltanaView では、キーフレーム補間 `FUN_0040f820` 自体は行列を作らず、
+`FUN_0040f4b0` の list3 処理で粒子スカラーフィールドへ書き込む。
+その値が `FUN_0040e300` の描画準備で `FUN_0040f8b0` に渡され、
+`D3DXMATRIX` に変換されてエフェクトモデルへ適用される。
+
+| キーフレーム更新型 | 書き込み先 (DWORD) | 粒子フィールド | 変換後の用途 |
+|---|---|---|---|
+| `0x0F/0x10/0x11` | `0x20/0x21/0x22` | `pos.x/y/z` | `anchor+pos` → `P_world` |
+| `0x12/0x13/0x14` | `0x23/0x24/0x25` | `rot.x/y/z`（factor π） | `R = Rz*Ry*Rx` |
+| `0x15/0x16/0x17` | `0x26/0x27/0x28` | `scale.x/y/z` | `S = Scaling` → `S*R` / `R*S` |
+| `0x18/0x19/0x1A/0x1B` | `0x29/0x2A/0x2B/0x2C` | `color.r/g/b/a` | 描画色・可視判定 |
+| `0x1C/0x1D` | `0x2D/0x2E` | `uv.u/v` | 頂点UVオフセット |
+| `0x35/0x36/0x37` | `0x37/0x38/0x39` | `texParam.yaw/pitch/roll` | ElementA 2パス目の回転行列 |
+
+処理順序:
+
+1. `FUN_0040f4b0` が list3 のキーフレーム更新（`0x0F–0x21`、`0x35–0x37`）を実行し、
+   `particle[type+0x11]`（または `type+2`）へ補間値を書く。
+   `FUN_0040f4b0` 内の `FUN_0040f8b0` 呼び出しは `0x33/0x46` の子グループ行列更新だけで、
+   粒子自身の描画行列はここでは作らない。
+2. `FUN_0040e300` が可視粒子ごとに
+   `FUN_0040f8b0(group, particle, particle+0x40, arg3=(groupFlags&1), arg4=1)`
+   を呼び、キーフレーム更新後の `pos/rot/scale` から `D3DXMATRIX` を構築する。
+   `R = Rz(rot.z) * Ry(rot.y) * Rx(rot.x)`、`S = Scaling(scale)`、
+   `local = (groupFlags & 2) ? R*S : S*R`。
+   `P_world = TransformCoord(anchor+pos, particle[0x00..0x0F])` を計算し、
+   カメラ基底・ground 補正を適用して `particle+0x40` に書き込む。
+3. `FUN_0040e460` のグループ描画が、粒子行列 `particle+0x40` を使って
+   エレメントの vtable+8（ElementA/B/C/Ring の Draw）を呼ぶ。
+   各エレメントは頂点位置を
+   `D3DXVec3TransformCoord(vertex, particle+0x40)` で CPU 変換し、
+   `D3DTS_WORLD` は単位行列のまま固定機能の view/projection へ渡す。
+4. キーフレームが駆動する Shell の主な行列要素:
+   - `m3rz` → `0x14` → `rot.z`（回転行列 `Rz`）
+   - `m3sx`/`m2sx`/`p3sx` → `0x15/0x16` → `scale.x/y`（スケール行列 `S`）
+   - `s0rx` → `0x35` → `texParam`（ElementA 2パス目の `particleMatrix*view*RotationYawPitchRoll`）
+   - `m1ca`/`m0ca`/`h0ca`/`b1ca`/`b0ca`/`s0ca`/`p3ca`/`t1ca`/`y0ca` → アルファ（可視判定・描画色）
+   - `b0sv` → `0x1D` → `uv.v`（UVオフセット）
+   - `m0cr`/`m0cg`/`y0cr` → 色成分（描画色）
+5. キーフレーム値から行列への変換は `FUN_0040f8b0` が担当するため、
+   `FUN_0040f820` の補間結果を直接 `D3DXMATRIX` として扱ってはならない。
+   粒子行列は「キーフレームで更新されたスカラーフィールド」を入力として
+   `e300 → f8b0 → element draw` の順で生成・適用される。
+
 `TransformCoord` と `TransformNormal` の使い分け:
 - `TransformCoord`: 位置ベクトル `(v,1)`。`v * M_linear + M_translation`（必要なら w 除算）。
   平行移動成分を含む。`anchor+pos`、`0x45` の追従対象の点、ElementC 頂点など。
@@ -975,6 +1021,41 @@ EffectGroup
   表示上の軸符号の最終確認は AltanaView の実機画像で行う。
 - 視覚的な最終確認（Shell の 3 スクエア回転など）は AltanaView との
   同刻スクリーンショット比較で行う。
+
+### 7.2 シェル（ROM\10\56.DAT）ID別解析結果
+
+対象は `tgt0` タイムライン（chunk offset `0x15e0`）から生成される
+type 5 グループと、そのサウンド／子グループである。timeline の
+`0x02` は `u16(rec+6)` を duration（フレーム）としてグループ生成、
+`0x0B` はサウンド、`0x03` はサブスケジュール生成を示す。
+`0x01` / `0x20` は AltanaView の個別処理対象外（delta 加算のみ）。
+
+| # | ID | タイムライン | type 5 グループ / エレメント | 主な list2 | 主な list3 | AltanaView 処理・備考 |
+|---|---|---|---|---|---|---|
+| ① | `mah1` | `0x02` arg 10 | `0x150`、`groupFlags=0x1`、`headerFlags=0x08005552`、kind `0x0B`、エレメント `maho`（type `0x1F`、ElementA）、extra `0x1C`、lifetime 70/60 | `01, 45, 72, 09, 0F, 12, 16, 2D` | `0E, 08, 09, 1B` | type1 ロード、ElementA、`0x72` ground、`0x45` は追従対象が NULL のため不実行、`0x12` はチャンネル加算、list3 `0x08/09` は積分、`0x1B` はキーフレーム、`0x0E` は AltanaView も未処理 |
+| ② | `3068` | `0x0B` delta 2 arg 0 | サウンドイベント（type `0x3D` チャンク ID `3068`） | - | - | 音声オブジェクトの vtable+0x30 を呼ぶ。Palladium では `SpawnSoundElement` が type `0x3D` を解決し、`InitSoundElement` で再生情報を構築する |
+| ③ | `yur1` | `0x02` arg 10 | `0xB30`、`groupFlags=0x1`、`headerFlags=0x08805552`、kind `0x0B`、ElementA `maho`、extra `0x28`、lifetime 140/60 | `01, 72, 09, 0F, 16, 26, 27, 28, 6A` | `0E, 14, 15, 16, 46` | `0x6A` で子 `yur0` を生成。子は `0x900`、`groupFlags=0x800001`、kind `0x0E`、ElementB `yura`（type `0x21`）、extra `0x44`、lifetime 32/60。`0x26/27/28` はキーフレームバインド（`m3rz`/`m3sx`）、`0x46` は子変換更新、list3 `0x0E` は未処理 |
+| ④ | `tam2` | `0x02` arg 10 | `0x780`、`groupFlags=0x0`、`headerFlags=0x08805552`、kind `0x0B`、ElementA `maho`、extra `0x28`、lifetime 140/60 | `01, 72, 09, 0F, 16, 26, 27, 28, 6A` | `0E, 14, 15, 16, 46` | `0x6A` で子 `tam1`（`0x600`、kind `0x0B`、ElementA `tama`、`groupFlags=0x1`、extra `0x1C`、lifetime 140/60）を生成。`0x26/27/28` は `m3rz`/`m3sx` キーフレーム、`0x46` は子変換、list3 `0x0E` は未処理 |
+| ⑤ | `mah3` | `0x02` arg 10 | `0x480`、`groupFlags=0x1`、`headerFlags=0x08805552`、kind `0x0B`、ElementA `maho`、extra `0x28`、lifetime 140/60 | `01, 72, 09, 0F, 16, 26, 27, 28, 6A` | `0E, 14, 15, 16, 46` | `0x6A` で子 `mah2`（`0x2B0`、kind `0x0B`、ElementA `maho`、`groupFlags=0x1`、extra `0x5C`、lifetime 80/60）を生成。子は `0x4F`（`s1pt`）、`0x02/08`、`0x0B`、`0x27/28/2A/2B` キーフレーム、`0x2D` を持つ。list3 `0x0E` は未処理 |
+| ⑥ | `hou0` | `0x02` delta 32 arg 10 | `0xE10`、`groupFlags=0x1`、`headerFlags=0x08005552`、kind `0x0B`、ElementA `po`（id `po `）、extra `0x1C`、lifetime 16/60 | `01, 72, 09, 0F, 12, 16, 2D` | `0E, 08, 09, 1B` | ElementA の短寿命グループ。`0x12` はチャンネル加算、list3 `0x08/09` は積分、`0x1B` はキーフレーム、`0x0E` は未処理 |
+| ⑦ | `bar1` | `0x02` delta 18 arg 10 | `0x1150`、`groupFlags=0x1`、`headerFlags=0x08005552`、kind `0x0B`、ElementA `s1ed`、extra `0x0C`、lifetime 40/60 | `01, 72, 09, 0F, 16, 2D` | `0E, 1B` | ElementA。`0x1B` はキーフレーム、`0x0E` は未処理 |
+| ⑧ | `sf00` | `0x02` delta 0 arg 10 | `0x20`、`groupFlags=0x1`、`headerFlags=0x00000002`、kind `0x57`、エレメントなし、extra 0、lifetime 8/60 | `01, 09, 0F, 16` | `60` | kind `0x57` はエレメント非生成。list3 `0x60` は AltanaView の list3 処理型に含まれず未処理。描画エレメントなし |
+| ⑨ | `hou1` | `0x02` delta 4 arg 10 | `0xCB0`、`groupFlags=0x1`、`headerFlags=0x08005552`、kind `0x0B`、ElementA `po `、extra `0x1C`、lifetime 16/60 | `01, 72, 09, 0F, 12, 16, 2D` | `0E, 08, 09, 1B` | ⑥と同じ構造（色・添加値が `hou0` と異なる）。list3 `0x0E` は未処理 |
+| ⑩ | `bar0` | `0x02` delta 18 arg 10 | `0x1400`、`groupFlags=0x1`、`headerFlags=0x08005552`、kind `0x0B`、ElementA `s1`（id `s1  `）、extra `0x18`、lifetime 120/60 | `01, 72, 09, 0F, 16, 2D, 2F` | `0E, 1B, 1D` | `0x2F` は `b0sv` キーフレーム、list3 `0x1B/0x1D` はキーフレーム、`0x0E` は未処理 |
+| ⑪ | `spe0` | `0x02` delta 10 arg 10 | `0x1290`、`groupFlags=0x01000001`、`headerFlags=0x08005552`、kind `0x0B`、ElementA `s1ns`、extra `0x18`、lifetime 100/60 | `01, 72, 09, 0F, 16, 2D, 55, 59` | `0E, 1B, 35` | `0x55` は override テクスチャ `kori`、`0x59` は `s0rx` キーフレーム、`0x01000000` で ElementA の 2 パス描画。list3 `0x35` は TEXPARAM キーフレーム、`0x0E` は未処理 |
+| ⑫ | `pik3` | `0x02` delta 79 arg 90 | `0xF70`、`groupFlags=0x00800001`、`headerFlags=0x08805552`、kind `0x0B`、ElementA `pik1`、extra `0x34`、lifetime 40/60 | `01, 02, 08, 1F, 41, 72, 09, 3B, 0F, 16, 27, 28, 2D` | `0E, 02, 15, 16, 1B` | `0x00800000` は f4b0 の粒子先頭コピーのみ抑止。`0x1F` は螺旋配置、`0x41` は方向加算、`0x27/28` は `p3sx` キーフレーム、`0x3B` は回転加算、`0x2D` は UV。`0x0E` は未処理。list1 `0x04` も AltanaView は処理しない（list1 は `0x11` のみ） |
+
+補足:
+
+- 上記グループの list2/list3 のうち、AltanaView が処理する型は §3.3/§3.4 と
+  §5.2/§5.3 の一覧に一致する。list3 `0x0E`（`mah1`/`yur1`/`tam2`/`mah3`/
+  `hou0`/`bar1`/`sf00`/`hou1`/`bar0`/`spe0`/`pik3`）と list3 `0x60`（`sf00`）、
+  list1 `0x04`（`pik3`/`yur0`）は AltanaView も個別処理しない。
+- `sf00` は kind `0x57` のためエレメントを生成せず、描画対象を持たない。
+- 子グループは `0x6A` で生成され、`yur0` のみ ElementB（`yura`、kind `0x0E`）、
+  `tam1`/`mah2` は ElementA（`tama`/`maho`、kind `0x0B`）である。
+- 各グループの list1 `0x11` は `rec+4 != 0` のため、グループ更新ごとに
+  `FUN_0040e580` 相当の変換初期化対象になる。
 
 ---
 
