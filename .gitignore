@@ -20,10 +20,10 @@ x64/
 
 # Build output (root)
 /palladium.exe
+/tests/engine_tests.exe
 
 # Screenshots
-/screenshots/*.png
-/screenshots/*.jpg
+/screenshots/
 
 # Superpowers working files
 .superpowers/
