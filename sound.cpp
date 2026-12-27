@@ -1,9 +1,17 @@
 #include "palladium.h"
 #include "sound.h"
 
-LPDIRECTSOUND8      g_pDSD = NULL;
-LPDIRECTSOUNDBUFFER g_pDSP = NULL;
-BOOL                g_bDSOK = FALSE;
+IXAudio2*               g_pXAudio2 = NULL;
+IXAudio2MasteringVoice* g_pMasterVoice = NULL;
+BOOL                    g_bDSOK = FALSE;
+static BOOL             g_bComInitialized = FALSE;
+
+void WaveVoiceCallback::OnBufferEnd(void* pBufferContext)
+{
+    (void)pBufferContext;
+    if (m_owner && m_owner->m_hEvent)
+        SetEvent(m_owner->m_hEvent);
+}
 
 // =============================================================================
 // Sound module (from old_src/Selenium.cpp, class-ified in Palladium )
@@ -33,22 +41,26 @@ public:
 
 static DWORD WINAPI WaveThreadProc(LPVOID lpParameter)
 {
-    return ((WaveBuffer*)lpParameter)->ThreadProc();
+    HRESULT hrCom = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    DWORD result = ((WaveBuffer*)lpParameter)->ThreadProc();
+    if (SUCCEEDED(hrCom)) CoUninitialize();
+    return result;
 }
 
 WaveBuffer::WaveBuffer()
+    : m_callback(this)
 {
     m_raw = m_size = m_no = m_channel = m_sample = m_loop = 0;
     m_nazoLow = m_nazoHigh = m_nani2 = m_sps = m_nani1 = m_bps = 0;
     ZeroMemory(&m_wavefmt, sizeof(m_wavefmt));
     m_filename[0] = '\0';
-    m_pDSB = NULL;
+    m_pVoice = NULL;
     m_hEvent = NULL;
     m_hThread = NULL;
     m_next = 0;
     m_buffersize = 0;
     m_sampleperwrite = 0;
-    m_lpDSN = NULL;
+    m_pChunkBuf[0] = m_pChunkBuf[1] = NULL;
     m_abort = 0;
     m_preR = m_prepreR = m_preL = m_prepreL = 0;
 }
@@ -58,56 +70,78 @@ WaveBuffer::~WaveBuffer()
     CrearImg();
 }
 
-// DirectSound8 initialization (old_src/Selenium.cpp InitSound)
+// XAudio2 initialization (old_src/Selenium.cpp InitSound)
 BOOL InitSoundDS(HWND hwnd)
 {
-    if (g_pDSD == NULL) {
-        DirectSoundCreate8(NULL, &g_pDSD, NULL);
-        if (g_pDSD) {
-            g_pDSD->SetCooperativeLevel(hwnd, DSSCL_NORMAL);
-            DSBUFFERDESC desc;
-            ZeroMemory(&desc, sizeof(desc));
-            desc.dwSize = sizeof(desc);
-            desc.dwFlags = DSBCAPS_PRIMARYBUFFER;
-            g_pDSD->CreateSoundBuffer(&desc, &g_pDSP, NULL);
-            g_bDSOK = TRUE;
-            return TRUE;
+    UNREFERENCED_PARAMETER(hwnd);
+    if (g_pXAudio2 == NULL) {
+        g_bComInitialized = SUCCEEDED(CoInitializeEx(NULL, COINIT_MULTITHREADED)) ? TRUE : FALSE;
+        if (FAILED(XAudio2Create(&g_pXAudio2, 0, XAUDIO2_DEFAULT_PROCESSOR))) {
+            g_pXAudio2 = NULL;
+            if (g_bComInitialized) { CoUninitialize(); g_bComInitialized = FALSE; }
+            g_bDSOK = FALSE;
+            return FALSE;
         }
+        if (FAILED(g_pXAudio2->CreateMasteringVoice(&g_pMasterVoice))) {
+            g_pMasterVoice = NULL;
+            g_pXAudio2->Release();
+            g_pXAudio2 = NULL;
+            if (g_bComInitialized) { CoUninitialize(); g_bComInitialized = FALSE; }
+            g_bDSOK = FALSE;
+            return FALSE;
+        }
+        g_bDSOK = TRUE;
+        return TRUE;
     }
-    return FALSE;
+    return g_bDSOK;
 }
 
 void CleanUpDS(void)
 {
-    if (g_pDSP) { g_pDSP->Release(); g_pDSP = NULL; }
-    if (g_pDSD) { g_pDSD->Release(); g_pDSD = NULL; }
+    if (g_pMasterVoice) { g_pMasterVoice->DestroyVoice(); g_pMasterVoice = NULL; }
+    if (g_pXAudio2) { g_pXAudio2->Release(); g_pXAudio2 = NULL; }
+    if (g_bComInitialized) { CoUninitialize(); g_bComInitialized = FALSE; }
     g_bDSOK = FALSE;
 }
 
 // (old_src CrearImg)
 BOOL WaveBuffer::CrearImg()
 {
-    if (m_pDSB) m_pDSB->Stop();
     m_abort = 1;
     if (m_hThread && m_hEvent) {
         SetEvent(m_hEvent);
-        WaitForSingleObject(m_hThread, 5000);
+        if (WaitForSingleObject(m_hThread, 5000) == WAIT_TIMEOUT)
+            TerminateThread(m_hThread, 0);
     }
     m_abort = 0;
+    if (m_pVoice) {
+        m_pVoice->Stop(0, 0);
+        m_pVoice->FlushSourceBuffers();
+        m_pVoice->DestroyVoice();
+        m_pVoice = NULL;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (m_pChunkBuf[i]) { delete[] m_pChunkBuf[i]; m_pChunkBuf[i] = NULL; }
+    }
     if (m_hEvent) { CloseHandle(m_hEvent); m_hEvent = NULL; }
     if (m_hThread) {
-        TerminateThread(m_hThread, 0);
         CloseHandle(m_hThread);
         m_hThread = NULL;
     }
-    if (m_lpDSN) { m_lpDSN->Release(); m_lpDSN = NULL; }
-    if (m_pDSB) {
-        m_pDSB->Stop();
-        m_pDSB->Release();
-        m_pDSB = NULL;
-    }
     m_size = 0;
     return TRUE;
+}
+
+// submit one CPU PCM chunk buffer (m_buffersize / 2 bytes) to XAudio2
+void WaveBuffer::SubmitChunk(int index)
+{
+    if (!m_pVoice || !m_pChunkBuf[index]) return;
+    XAUDIO2_BUFFER xb;
+    ZeroMemory(&xb, sizeof(xb));
+    xb.AudioBytes = (UINT32)(m_buffersize / 2);
+    xb.pAudioData = (const BYTE*)m_pChunkBuf[index];
+    xb.LoopCount = 0;
+    m_pVoice->SubmitSourceBuffer(&xb, NULL);
 }
 
 // ADPCM state reset helper (old_src decodeADPCMReset). This is not the
@@ -178,7 +212,7 @@ void WaveBuffer::decodeADPCM(void* outbuff, const void* inbuff, int channels)
     }
 }
 
-// parse 0x30-byte BGMStream/SeWave header and create DirectSound buffer/thread
+// parse 0x30-byte BGMStream/SeWave header and create XAudio2 source voice/thread
 BOOL WaveBuffer::Init(LPCSTR filename, const char* header)
 {
     if (lstrcmpA(header, "BGMStream") == 0) {
@@ -226,29 +260,17 @@ BOOL WaveBuffer::Init(LPCSTR filename, const char* header)
     m_next = 0;
     m_abort = 0;
 
-    DSBUFFERDESC desc;
-    ZeroMemory(&desc, sizeof(desc));
-    desc.dwSize = sizeof(desc);
-    desc.dwFlags = DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_LOCSOFTWARE | DSBCAPS_CTRLPAN
-                 | DSBCAPS_STICKYFOCUS | DSBCAPS_CTRLPOSITIONNOTIFY;
-    desc.dwBufferBytes = m_buffersize;
-    desc.lpwfxFormat = &m_wavefmt;
-    desc.guid3DAlgorithm = DS3DALG_DEFAULT;
+    if (!g_pXAudio2) return FALSE;
 
-    if (!g_pDSD) return FALSE;
-    if (FAILED(g_pDSD->CreateSoundBuffer(&desc, &m_pDSB, NULL))) return FALSE;
+    m_pChunkBuf[0] = new char[m_buffersize / 2];
+    m_pChunkBuf[1] = new char[m_buffersize / 2];
 
-    char eventName[64];
-    wsprintfA(eventName, "DSNEvent%x", this);
-    m_hEvent = CreateEventA(NULL, TRUE, FALSE, eventName);
+    m_hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
 
-    if (m_pDSB->QueryInterface(IID_IDirectSoundNotify, (void**)&m_lpDSN) == DS_OK) {
-        DSBPOSITIONNOTIFY pos[2];
-        pos[0].dwOffset = 0;
-        pos[0].hEventNotify = m_hEvent;
-        pos[1].dwOffset = m_buffersize / 2;
-        pos[1].hEventNotify = m_hEvent;
-        m_lpDSN->SetNotificationPositions(2, pos);
+    if (FAILED(g_pXAudio2->CreateSourceVoice(&m_pVoice, &m_wavefmt, 0,
+                                             XAUDIO2_DEFAULT_FREQ_RATIO, &m_callback))) {
+        m_pVoice = NULL;
+        return FALSE;
     }
 
     FirstFill();
@@ -355,18 +377,16 @@ int WaveBufferADPCM::FirstFill()
 {
     char* buffer = new char[655360];
     int readed = ReadData(buffer);
-    void* dat = NULL; void* dat2 = NULL;
-    DWORD sz = 0, sz2 = 0;
-    if (m_pDSB) {
-        m_pDSB->Lock(0, m_buffersize / 2, &dat, &sz, &dat2, &sz2, 0);
+    if (m_pVoice && m_pChunkBuf[0]) {
+        short* dat = (short*)m_pChunkBuf[0];
         for (int i = 0; i < m_sampleperwrite; i++) {
             if (i < readed)
-                decodeADPCM(&((short*)dat)[i * 16 * m_wavefmt.nChannels],
+                decodeADPCM(&dat[i * 16 * m_wavefmt.nChannels],
                             &buffer[i * 9 * m_wavefmt.nChannels], m_wavefmt.nChannels);
             else
-                ZeroMemory(&((short*)dat)[i * 16 * m_wavefmt.nChannels], 32 * m_wavefmt.nChannels);
+                ZeroMemory(&dat[i * 16 * m_wavefmt.nChannels], 32 * m_wavefmt.nChannels);
         }
-        m_pDSB->Unlock(dat, sz, dat2, sz2);
+        SubmitChunk(0);
     }
     delete[] buffer;
     return 1;
@@ -384,23 +404,20 @@ DWORD WaveBufferADPCM::ThreadProc()
         ResetEvent(m_hEvent);
         int readed = ReadData(buffer);
 
-        void* dat = NULL; void* dat2 = NULL;
-        DWORD sz = 0, sz2 = 0;
-        int lockOffset = (flg == 0) ? 0 : (m_buffersize / 2);
-        m_pDSB->Lock(lockOffset, m_buffersize / 2, &dat, &sz, &dat2, &sz2, 0);
+        short* dat = (short*)m_pChunkBuf[flg];
         for (int i = 0; i < m_sampleperwrite; i++) {
             if (i < readed)
-                decodeADPCM(&((short*)dat)[i * 16 * m_wavefmt.nChannels],
+                decodeADPCM(&dat[i * 16 * m_wavefmt.nChannels],
                             &buffer[i * 9 * m_wavefmt.nChannels], m_wavefmt.nChannels);
             else
-                ZeroMemory(&((short*)dat)[i * 16 * m_wavefmt.nChannels], 32 * m_wavefmt.nChannels);
+                ZeroMemory(&dat[i * 16 * m_wavefmt.nChannels], 32 * m_wavefmt.nChannels);
         }
-        m_pDSB->Unlock(dat, sz, dat2, sz2);
+        SubmitChunk(flg);
 
         flg = !flg;
         if (readed == 0) {
             if (5 < idle) { delete[] buffer; return 0; }
-            if (idle == 2) m_pDSB->Stop();
+            if (idle == 2 && m_pVoice) m_pVoice->Stop(0, 0);
             idle++;
         }
 
@@ -487,16 +504,14 @@ int WaveBufferPCM::FirstFill()
 {
     char* buffer = new char[655360];
     int readed = ReadData(buffer);
-    void* dat = NULL; void* dat2 = NULL;
-    DWORD sz = 0, sz2 = 0;
-    if (m_pDSB) {
-        m_pDSB->Lock(0, m_buffersize / 2, &dat, &sz, &dat2, &sz2, 0);
+    if (m_pVoice && m_pChunkBuf[0]) {
+        char* dat = m_pChunkBuf[0];
         if (readed > 0)
             CopyMemory(dat, buffer, readed * m_wavefmt.nBlockAlign);
         if (m_sampleperwrite > readed)
-            ZeroMemory((char*)dat + readed * m_wavefmt.nBlockAlign,
+            ZeroMemory(dat + readed * m_wavefmt.nBlockAlign,
                        (m_sampleperwrite - readed) * m_wavefmt.nBlockAlign);
-        m_pDSB->Unlock(dat, sz, dat2, sz2);
+        SubmitChunk(0);
     }
     delete[] buffer;
     return 1;
@@ -514,21 +529,18 @@ DWORD WaveBufferPCM::ThreadProc()
         ResetEvent(m_hEvent);
         int readed = ReadData(buffer);
 
-        void* dat = NULL; void* dat2 = NULL;
-        DWORD sz = 0, sz2 = 0;
-        int lockOffset = (flg == 0) ? 0 : (m_buffersize / 2);
-        m_pDSB->Lock(lockOffset, m_buffersize / 2, &dat, &sz, &dat2, &sz2, 0);
+        char* dat = m_pChunkBuf[flg];
         if (readed > 0)
             CopyMemory(dat, buffer, readed * m_wavefmt.nBlockAlign);
         if (m_sampleperwrite > readed)
-            ZeroMemory((char*)dat + readed * m_wavefmt.nBlockAlign,
+            ZeroMemory(dat + readed * m_wavefmt.nBlockAlign,
                        (m_sampleperwrite - readed) * m_wavefmt.nBlockAlign);
-        m_pDSB->Unlock(dat, sz, dat2, sz2);
+        SubmitChunk(flg);
 
         flg = !flg;
         if (readed == 0) {
             if (5 < idle) { delete[] buffer; return 0; }
-            if (idle == 2) m_pDSB->Stop();
+            if (idle == 2 && m_pVoice) m_pVoice->Stop(0, 0);
             idle++;
         }
 

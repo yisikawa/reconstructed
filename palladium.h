@@ -8,13 +8,13 @@
 #include <string.h>
 #include <mmsystem.h>
 #include <mmreg.h>
-#include <dsound.h>
+#include <xaudio2.h>
 #include <d3d9.h>
 #include <d3dx9.h>
 
 #pragma comment(lib, "winmm.lib")
-#pragma comment(lib, "dsound.lib")
-#pragma comment(lib, "dxguid.lib")
+#pragma comment(lib, "xaudio2.lib")
+#pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "d3d9.lib")
 #pragma comment(lib, "d3dx9.lib")
 #pragma comment(lib, "user32.lib")
@@ -335,9 +335,9 @@ extern BOOL                g_bD3DReady;
 extern ID3DXFont*          g_pFont;
 extern D3DCAPS9            g_d3dCaps;
 
-extern LPDIRECTSOUND8      g_pDSD;
-extern LPDIRECTSOUNDBUFFER g_pDSP;
-extern BOOL                g_bDSOK;
+extern IXAudio2*               g_pXAudio2;
+extern IXAudio2MasteringVoice* g_pMasterVoice;
+extern BOOL                    g_bDSOK;
 
 extern int                 g_effectIndex;
 extern char                g_debugLog[4096];
