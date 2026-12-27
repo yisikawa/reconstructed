@@ -380,6 +380,8 @@ float InterpKeyframe(const float* key, float t);
 void InitFFXIDataFolder(void);
 void InitSharedFile(void);
 DATHEAD* FindChunkFallback(FFXIFile* primary, DWORD id, int type, FFXIFile** usedFile);
+bool EqualId16NoCase(const void* a, const void* b);
+BYTE* FindTextureChunkById16(FFXIFile* file, const void* id16);
 
 // d3d_gfx
 IDirect3DTexture9* CreatTex(LPSTR dat);
@@ -387,6 +389,7 @@ BOOL InitD3D(HWND hwnd);
 void CleanUpD3D(void);
 IDirect3DTexture9* FindCachedTexture(const void* id16);
 BOOL RegisterTextureChunk(BYTE* payload);
+IDirect3DTexture9* ResolveElementTexture(FFXIFile* sourceFile, const void* id16);
 void RenderFrame(void);
 bool BuildAltanaCamera(D3DXMATRIX* outView, D3DXMATRIX* outProj);
 bool GetEffectViewMatrix(D3DXMATRIX* outView);

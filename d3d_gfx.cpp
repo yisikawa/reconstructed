@@ -123,10 +123,36 @@ void CleanUpD3D(void)
 IDirect3DTexture9* FindCachedTexture(const void* id16)
 {
     for (int i = 0; i < g_texCount; i++) {
-        if (memcmp(id16, g_texCache[i].id, 16) == 0)
+        if (EqualId16NoCase(id16, g_texCache[i].id))
             return g_texCache[i].pTex;
     }
     return NULL;
+}
+
+// Resolve an ElementA/B/C texture by its 16-byte ID. AltanaView
+// FUN_004059a0 looks the name up in the DAT context the element chunk came
+// from and lazily creates the texture from that context's type 0x20 chunk.
+// Palladium only pre-registers the current DAT's type 0x20 chunks, so shared
+// DAT textures (e.g. Fire III hit7 -> "hit3    hit30   ") need this fallback.
+IDirect3DTexture9* ResolveElementTexture(FFXIFile* sourceFile, const void* id16)
+{
+    if (!id16) return NULL;
+    IDirect3DTexture9* tex = FindCachedTexture(id16);
+    if (tex) return tex;
+
+    BYTE* payload = NULL;
+    if (sourceFile) payload = FindTextureChunkById16(sourceFile, id16);
+    if (!payload && sourceFile != &g_effectFile)
+        payload = FindTextureChunkById16(&g_effectFile, id16);
+    if (!payload && g_sharedReady && sourceFile != &g_sharedFile)
+        payload = FindTextureChunkById16(&g_sharedFile, id16);
+    if (!payload) return NULL;
+
+    tex = FindCachedTexture(payload + 1);
+    if (tex) return tex;
+    if (!g_pD3DDevice) return NULL;
+    if (!RegisterTextureChunk(payload)) return NULL;
+    return FindCachedTexture(payload + 1);
 }
 
 // register a DAT chunk of type 0x20 into the global texture cache.

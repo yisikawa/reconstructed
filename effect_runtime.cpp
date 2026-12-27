@@ -1621,9 +1621,10 @@ BOOL DrawEffectGroup(EffectGroup* g)
     g_pD3DDevice->SetRenderState(D3DRS_ZWRITEENABLE, (gf & 0x1000) ? TRUE : FALSE);
     g_pD3DDevice->SetRenderState(D3DRS_ZENABLE, ((gf & 0xf) != 0xD) ? TRUE : FALSE);
 
-    // Texture stage / sampler states restored from the pre-refactor
-    // DrawEffectGroup (texture * vertex diffuse, linear filtering).
-    g_pD3DDevice->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE4X);
+    // Texture stage / sampler states matching AltanaView's view setup
+    // (0x4089d0 / 0x40b850 with Texture=1): COLOROP = MODULATE2X,
+    // ALPHAOP = MODULATE4X (texture * vertex diffuse, linear filtering).
+    g_pD3DDevice->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE2X);
     g_pD3DDevice->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
     g_pD3DDevice->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
     g_pD3DDevice->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE4X);

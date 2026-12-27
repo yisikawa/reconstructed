@@ -317,6 +317,33 @@ static bool TestFindChunkFallback()
     return ok;
 }
 
+static bool TestFindTextureChunkById16()
+{
+    BYTE buf[64];
+    ZeroMemory(buf, sizeof(buf));
+    *(DWORD*)(buf + 4)  = 1u | (1u << 7); // root: type 1, next 1
+    *(DWORD*)(buf + 16) = 0x44495056u;    // chunk fourcc
+    *(DWORD*)(buf + 20) = 0x20u;          // type 0x20, next 0
+    BYTE* payload = buf + 32;             // chunk + 0x10
+    payload[0] = 0xA1;
+    memcpy(payload + 1, "hit3    hit30   ", 16);
+
+    FFXIFile f;
+    f.pdat = buf; f.dwSize = sizeof(buf);
+    bool ok = true;
+    if (FindTextureChunkById16(&f, "hit3    hit30   ") != payload) ok = false;
+    if (FindTextureChunkById16(&f, "HIT3    HIT30   ") != payload) ok = false;
+    if (FindTextureChunkById16(&f, "hit3    hit31   ") != NULL) ok = false;
+    BYTE zero[16]; ZeroMemory(zero, sizeof(zero));
+    if (FindTextureChunkById16(&f, zero) != NULL) ok = false;
+    if (!EqualId16NoCase("hit3    hit30   ", "HIT3    HIT30   ")) ok = false;
+
+    *(DWORD*)(buf + 20) = 0x1Fu; // non-0x20 chunk must not match
+    if (FindTextureChunkById16(&f, "hit3    hit30   ") != NULL) ok = false;
+    f.pdat = NULL; f.dwSize = 0;
+    return ok;
+}
+
 static bool TestElementSourceFile()
 {
     FFXIFile shared;
@@ -3020,6 +3047,7 @@ int main()
     RunTest("test_ring_command", TestRingCommand);
     RunTest("test_ring_vertices", TestRingVertices);
     RunTest("test_find_chunk_fallback", TestFindChunkFallback);
+    RunTest("test_find_texture_chunk_by_id16", TestFindTextureChunkById16);
     RunTest("test_element_source_file", TestElementSourceFile);
     RunTest("test_remap_payload", TestRemapPayload);
     RunTest("test_load_group_basic", TestLoadGroupBasic);

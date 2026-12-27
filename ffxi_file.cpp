@@ -110,3 +110,50 @@ DATHEAD* FindChunkFallback(FFXIFile* primary, DWORD id, int type, FFXIFile** use
     }
     return NULL;
 }
+
+static BYTE AsciiLowerByte(BYTE c)
+{
+    return (c >= 'A' && c <= 'Z') ? (BYTE)(c + ('a' - 'A')) : c;
+}
+
+// AltanaView FUN_004059a0 lowercases the 16-byte texture ID before lookup.
+bool EqualId16NoCase(const void* a, const void* b)
+{
+    if (!a || !b) return false;
+    const BYTE* pa = (const BYTE*)a;
+    const BYTE* pb = (const BYTE*)b;
+    for (int i = 0; i < 16; i++) {
+        if (AsciiLowerByte(pa[i]) != AsciiLowerByte(pb[i])) return false;
+    }
+    return true;
+}
+
+// Find a type 0x20 image chunk by its 16-byte texture ID (chunk+0x11).
+// Returns the chunk payload (chunk+0x10) or NULL. Matches AltanaView
+// FUN_004059a0, which resolves ElementA/B/C textures by name from the DAT
+// context the element chunk came from (including the shared ROM\0\0.DAT).
+BYTE* FindTextureChunkById16(FFXIFile* file, const void* id16)
+{
+    if (!file || !file->pdat || !id16) return NULL;
+    const BYTE* want = (const BYTE*)id16;
+    bool allZero = true;
+    for (int i = 0; i < 16; i++) {
+        if (want[i] != 0) { allZero = false; break; }
+    }
+    if (allZero) return NULL;
+
+    BYTE* p = file->pdat;
+    BYTE* end = file->pdat + file->dwSize;
+    while (p + 16 <= end) {
+        DWORD flags = *(DWORD*)(p + 4);
+        if ((flags & 0x7f) == 0x20 && EqualId16NoCase(p + 0x11, id16)) {
+            return p + 0x10;
+        }
+        DWORD next = (flags >> 7) & 0x7ffff;
+        if (next == 0) break;
+        BYTE* np = p + next * 16;
+        if (np <= p || np + 16 > end) break;
+        p = np;
+    }
+    return NULL;
+}

@@ -92,7 +92,7 @@ BOOL EffectElementA::Setup(BYTE* chunk)
     int local_c = 0x1e;
     for (int i = 0; i < m_numTex && i < 8; i++) {
         if (i == 0) { /* keep local_c start */ }
-        m_textures[i] = FindCachedTexture(chunk + local_c);
+        m_textures[i] = ResolveElementTexture(m_sourceFile, chunk + local_c);
         local_c += 0x10;
     }
     m_vertices = (D3DTEXVERTEX*)(chunk + local_c);
@@ -202,7 +202,7 @@ BOOL EffectElementB::Setup(BYTE* chunk)
     m_numLod = *(WORD*)(chunk + 0x12);
     m_w2c    = *(WORD*)(chunk + 0x14);
     m_w2e    = *(WORD*)(chunk + 0x16);
-    m_pTex   = FindCachedTexture(chunk + 0x18);
+    m_pTex   = ResolveElementTexture(m_sourceFile, chunk + 0x18);
     return TRUE;
 }
 
@@ -271,7 +271,7 @@ BOOL EffectElementC::Setup(BYTE* chunk)
     m_w2e = *(WORD*)(chunk + 0x16);
     if (m_w2c != m_w2e) return FALSE;
     m_triCount = *(WORD*)(chunk + 0x1a);
-    m_pTex = FindCachedTexture(chunk + 0x20);
+    m_pTex = ResolveElementTexture(m_sourceFile, chunk + 0x20);
 
     size_t stride = ((size_t)m_w2e + 3u * (size_t)m_w2c) * 4u;
     const BYTE* p = chunk + 0x30;
