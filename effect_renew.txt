@@ -288,6 +288,7 @@ ROM\95\72.DAT,スリプガ
 ROM\95\73.DAT,スリプガII
 ROM\95\74.DAT,ブレクガ
 ROM\95\75.DAT,グラビガ
+ROM\95\80.DAT,ディスペガ
 ROM\97\89.DAT,アブゾアジル
 ROM\97\90.DAT,アブゾカリス
 ROM\97\91.DAT,アブゾデック
@@ -295,17 +296,232 @@ ROM\97\92.DAT,アブゾイン
 ROM\97\93.DAT,アブゾマイン
 ROM\97\94.DAT,アブゾースト
 ROM\97\95.DAT,アブゾバイト
+ROM\118\117.DAT,ディスペル
 ROM\119\85.DAT,メテオ
+ROM\128\92.DAT,デス
 ROM\168\0.DAT,ブラインII
 ROM\168\85.DAT,アブゾタック
-ROM\128\92.DAT,デス
-ROM\118\117.DAT,ディスペル
-ROM\95\80.DAT,ディスペガ
+ROM\184\22.DAT,ドレッドスパイク
+ROM\196\25.DAT,パイロヘリックス
+ROM\196\26.DAT,ハイドロヘリックス
+ROM\196\27.DAT,イオノヘリックス
+ROM\196\28.DAT,ジオヘリックス
+ROM\196\29.DAT,アネモヘリックス
+ROM\196\30.DAT,クリオヘリックス
+ROM\196\31.DAT,ルミノヘリックス
+ROM\196\32.DAT,ノクトヘリックス
+ROM\197\101.DAT,リトレース
+ROM\199\40.DAT,アブゾアキュル
+ROM\199\41.DAT,アブゾアトリ
+ROM\199\42.DAT,クライマフォーム
+ROM\255\22.DAT,エンダーク
+ROM\255\40.DAT,ストンジャ
+ROM\255\41.DAT,ウォタジャ
+ROM\259\10.DAT,ファイジャ
+ROM\259\17.DAT,エアロジャ
+ROM\262\117.DAT,ブリザジャ
+ROM\263\6.DAT,サンダジャ
+ROM\263\47.DAT,suck
+ROM\265\34.DAT,rm_s
+ROM\266\65.DAT,コメット
+ROM\266\66.DAT,カオストラ
+ROM\268\44.DAT,メテオ
+
+//青魔法
+ROM\161\43.dat,Gastric Bomb
+ROM\161\44.dat,Sandspin
+ROM\161\45.dat,Sound Vacuum (Worm)
+ROM\161\46.dat,Infrasonics
+ROM\161\47.dat,Jet Stream
+ROM\161\48.dat,Blood Drain
+ROM\161\49.dat,Merrow Drain
+ROM\161\50.dat,Bubble Curtain
+ROM\161\51.dat,Metallic Body
+ROM\161\52.dat,Foot Kick
+ROM\161\53.dat,Wild Carrot
+ROM\161\54.dat,Intimidate
+ROM\161\55.dat,Screwdriver
+ROM\161\56.dat,Bludgeon
+ROM\161\57.dat,Goblin Rush
+ROM\161\58.dat,Bomb Toss
+ROM\161\59.dat,Frypan
+ROM\161\60.dat,Paralysis Shower
+ROM\161\61.dat,Feather Storm
+ROM\161\62.dat,Sweep
+ROM\161\63.dat,Pollen
+ROM\161\64.dat,Final Sting
+ROM\161\65.dat,Helldive
+ROM\161\66.dat,Sprout Smack
+ROM\161\67.dat,Cocoon
+ROM\161\68.dat,Dream Flower
+ROM\161\69.dat,Wild Oats
+ROM\161\70.dat,Photosynthesis
+ROM\161\71.dat,Infrasonics
+ROM\161\72.dat,Secretion
+ROM\161\73.dat,Poison Breath
+ROM\161\74.dat,Blood Saber
+ROM\161\75.dat,Digest
+ROM\161\76.dat,TP Drainkiss
+ROM\161\77.dat,MP Drainkiss
+ROM\161\78.dat,Head Butt
+ROM\161\79.dat,Shell Guard
+ROM\161\80.dat,Aerial Wheel
+ROM\161\81.dat,Battle Dance
+ROM\161\82.dat,Queasyshroom
+ROM\161\83.dat,Shakeshroom
+ROM\161\84.dat,Rage
+ROM\161\85.dat,Sheep Song
+ROM\161\86.dat,Self-Destruct
+ROM\161\87.dat,Blastbomb
+ROM\161\89.dat,Power Attack
+ROM\161\90.dat,Rhino Guard
+ROM\161\91.dat,Terror Touch
+ROM\161\92.dat,Whistle
+ROM\161\93.dat,Healing Breeze
+ROM\161\94.dat,Numbing Breath
+ROM\161\95.dat,Death Scissors
+ROM\161\96.dat,Soporific
+ROM\161\97.dat,Smite of Rage
+ROM\161\98.dat,Whirl of Rage
+ROM\161\99.dat,Cursed Sphere
+ROM\161\100.dat,Roar
+ROM\161\101.dat,Claw Cyclone
+ROM\161\102.dat,Frost Breath
+ROM\161\103.dat,Ink Jet
+ROM\161\104.dat,Maelstrom
+ROM\161\105.dat,Chaotic Eye
+ROM\161\106.dat,Uppercut
+ROM\161\107.dat,Sound Vacuum (Cockatrice)
+ROM\161\108.dat,Bad Breath
+ROM\161\109.dat,Mysterious Light
+ROM\161\110.dat,Grand Slam
+ROM\161\111.dat,Blitzstrahl
+ROM\161\112.dat,Sickle Slash
+ROM\161\113.dat,Spider Web
+ROM\161\114.dat,Venom Shell
+ROM\161\115.dat,Death Ray
+ROM\161\116.dat,Hex Eye
+ROM\161\117.dat,Geist Wall
+ROM\161\118.dat,Eyes On Me
+ROM\161\119.dat,Airy Shield
+ROM\161\120.dat,Magic Barrier
+ROM\161\121.dat,Blank Gaze
+ROM\161\122.dat,Magic Fruit
+ROM\161\123.dat,Awful Eye
+ROM\161\124.dat,Pinecone Bomb
+ROM\161\125.dat,Magnetite Cloud
+ROM\161\126.dat,Sand Trap
+ROM\161\127.dat,Bubble Armor
+ROM\162\0.dat,Hydro Shot
+ROM\162\1.dat,Stinking Gas
+ROM\162\2.dat,Frightful Roar
+ROM\162\3.dat,Mortal Ray
+ROM\162\4.dat,Refueling
+ROM\162\5.dat,Mandibular Bite
+ROM\162\6.dat,Jettatura
+ROM\162\7.dat,Ice Break
+ROM\162\8.dat,Radiant Breath
+ROM\162\9.dat,Filamented Hold
+ROM\162\10.dat,1000 Needles
+ROM\162\11.dat,Flying Hip Press
+ROM\162\12.dat,Cold Wave
+ROM\162\13.dat,Light of Penance
+ROM\162\14.dat,Everyone's Grudge
+ROM\162\15.dat,Heat Breath
+ROM\162\16.dat,Great Whirlwind
+ROM\162\17.dat,Feather Barrier
+ROM\162\18.dat,Hecatomb Wave
+ROM\162\19.dat,Body Slam
+ROM\162\20.dat,Lowing
+ROM\162\21.dat,Memento Mori
+ROM\162\22.dat,Temporal Shift
+ROM\162\23.dat,Saline Coat
+ROM\162\24.dat,Disseverment
+ROM\162\25.dat,Vertical Cleave
+ROM\162\26.dat,Plasma Charge
+ROM\162\27.dat,Actinic Burst
+ROM\162\28.dat,Reactor Cool
+ROM\162\29.dat,Ram Charge
+ROM\162\86.dat,Thunderbolt (Raptor)
+ROM\162\87.dat,Dimensional Death
+ROM\162\88.dat,Feather Tickle
+ROM\162\89.dat,Voracious Trunk
+ROM\162\90.dat,Frenetic Rip
+ROM\162\91.dat,Yawn
+ROM\162\92.dat,White Wind
+ROM\162\93.dat,Sandspray
+ROM\162\94.dat,Warm-Up
+ROM\162\95.dat,Diamondhide
+ROM\162\96.dat,Enervation
+ROM\162\97.dat,Hysteric Barrage
+ROM\162\98.dat,Tail Slap
+ROM\162\99.dat,Spinal Cleave
+ROM\162\100.dat,Firespit
+ROM\164\86.dat,Cannonball
+ROM\164\87.dat,Amplification
+ROM\165\95.dat,Sound Blast
+ROM\173\92.dat,Mind Blast
+ROM\173\93.dat,Exuviation
+ROM\173\94.dat,Magic Hammer
+ROM\173\95.dat,Zephyr Mantle
+ROM\190\126.dat,Pandemic Nip
+ROM\190\127.dat,Purulent Ooze
+ROM\191\0.dat,Asuran Claws
+ROM\196\18.dat,Regurgitation
+ROM\196\61.dat,Seed Spray
+ROM\196\101.dat,Spiral Spin 
+ROM\223\114.dat,Triumphant Roar
+ROM\224\20.dat,Sub-zero Smash
+ROM\246\127.dat,Acrid Stream
+ROM\247\0.dat,Blazing Bound
+ROM\247\1.dat,Plenilune Embrace
+ROM\247\2.dat,Demoralizing Roar
+ROM\247\3.dat,Cimicine Discharge
+ROM\247\4.dat,Leafstorm
+ROM\247\5.dat,Regeneration
+ROM\247\6.dat,Battery Charge
+ROM\247\7.dat,Animating Wail
+ROM\255\29.dat,Osmosis
+ROM\255\30.dat,Benthic Typhoon
+ROM\255\31.dat,Vanity Dive
+ROM\255\32.dat,Magic Barrier
+ROM\255\33.dat,Auroral Drape
+ROM\255\34.dat,Quad. Continuum
+ROM\255\35.dat,Fantod
+ROM\262\1.dat,Delta Thrust
+ROM\262\22.dat,Thermal Pulse
+ROM\262\23.dat,Empty Thrash
+ROM\262\24.dat,Occultation
+ROM\262\25.dat,Charged Whisker
+ROM\262\26.dat,Winds of Promy.
+ROM\262\27.dat,Reaving Wind
+ROM\265\103.dat,Barrier Tusk
+ROM\265\105.dat,Frost Breath
+ROM\265\106.dat,Sudden Lunge
+ROM\266\69.dat,Dark Orb
+ROM\266\71.dat,Mortal Ray
+ROM\266\72.dat,Heavy Strike
+ROM\266\73.dat,Thunderbolt (Behemoth)
+ROM\266\88.dat,Water Bomb
+ROM\266\89.dat,Harden Shell
+ROM\269\57.dat,Quadrastrike
+ROM\269\58.dat,Vapor Spray
+ROM\269\59.dat,Thunder Breath
+ROM\269\61.dat,Amorphic Spikes
+ROM\269\62.dat,Wind Breath
+ROM\269\63.dat,Barbed Crescent
+ROM\269\64.dat,Absolute Terror
+ROM\269\65.dat,Gates of Hades
+ROM\269\66.dat,Tourbillion
+ROM\269\67.dat,Pyric Bulwark
+ROM\269\68.dat,Bilgestorm
+ROM\269\69.dat,Bloodrake
+ROM\269\92.dat,Orcish Counterstance
 
 //忍術
-ROM\172\81.DAT,火遁の術:壱
-ROM\172\82.DAT,火遁の術:弐
-ROM\172\83.DAT,火遁の術:参
+ROM\12\10.DAT,火遁の術:壱
+ROM\12\11.DAT,火遁の術:弐
+ROM\12\12.DAT,火遁の術:参
 ROM\12\13.DAT,氷遁の術:壱
 ROM\12\14.DAT,氷遁の術:弐
 ROM\12\15.DAT,氷遁の術:参
@@ -324,9 +540,6 @@ ROM\12\27.DAT,水遁の術:参
 ROM\12\28.DAT,空蝉の術:壱
 ROM\12\29.DAT,空蝉の術:弐
 ROM\12\30.DAT,空蝉の術:参
-ROM\97\13.DAT,呪縛の術:壱
-ROM\97\14.DAT,呪縛の術:弐
-ROM\97\15.DAT,呪縛の術:参
 ROM\12\31.DAT,捕縄の術:壱
 ROM\12\32.DAT,捕縄の術:弐
 ROM\12\33.DAT,捕縄の術:参
@@ -339,6 +552,18 @@ ROM\12\39.DAT,毒盛の術:参
 ROM\12\40.DAT,遁甲の術:壱
 ROM\12\41.DAT,遁甲の術:弐
 ROM\12\42.DAT,遁甲の術:参
+ROM\97\13.DAT,呪縛の術:壱
+ROM\97\14.DAT,呪縛の術:弐
+ROM\97\15.DAT,呪縛の術:参
+ROM\172\81.DAT,火遁の術:壱
+ROM\172\82.DAT,火遁の術:弐
+ROM\172\83.DAT,火遁の術:参
+ROM\197\109.dat,Monomi: Ichi
+ROM\246\126.dat,Aisha: Ichi
+ROM\255\26.dat,Yurin: Ichi
+ROM\255\27.dat,Myoshu: Ichi
+ROM\259\106.dat,Migawari: Ichi
+ROM\263\49.dat,Kakka: Ichi
 
 //歌
 ROM\12\43.DAT,魔物のレクイエム
@@ -443,6 +668,120 @@ ROM\168\4.DAT,トルバドゥール
 ROM\168\5.DAT,魔物のシルベント
 ROM\168\6.DAT,冒険者のダージュ
 ROM\169\46.DAT,ラプトルのマズルカ
+ROM\197\102.dat,uta_
+ROM\255\28.dat,Sentinel's Scherzo
+ROM\263\48.dat,Pining Nocturne?
+ROM\266\67.dat,kal3
+
+//召喚魔法
+ROM\97\97.dat, Summon: Carbuncle
+ROM\97\98.dat, Summon: Fenrir
+ROM\97\99.dat, Summon: Ifrit
+ROM\97\100.dat, Summon: Titan
+ROM\97\101.dat, Summon: Leviathan
+ROM\97\102.dat, Summon: Garuda
+ROM\97\103.dat, Summon: Shiva
+ROM\97\104.dat, Summon: Ramuh
+ROM\159\62.dat, Summon: Diabolos
+ROM\238\48.dat, Summon: Odin
+ROM\238\50.dat, Summon: Alexander
+ROM\97\105.dat, Release: Carbuncle
+ROM\97\106.dat, Release: Fenrir
+ROM\97\107.dat, Release: Ifrit
+ROM\97\108.dat, Release: Titan
+ROM\97\109.dat, Release: Leviathan
+ROM\97\110.dat, Release: Garuda
+ROM\97\111.dat, Release: Shiva
+ROM\97\112.dat, Release: Ramuh
+ROM\159\63.dat, Release: Diabolos
+ROM\238\49.dat, Release: Odin
+ROM\238\51.dat, Release: Alexander
+ROM\118\21.dat, Carbuncle: Healing Ruby
+ROM\118\22.dat, Carbuncle: Poison Nails
+ROM\118\23.dat, Carbuncle: Shining Ruby
+ROM\118\24.dat, Carbuncle: Glittering Ruby
+ROM\118\25.dat, Carbuncle: Meteorite
+ROM\118\26.dat, Carbuncle: Healing Ruby II
+ROM\246\67.dat, Carbuncle: Holy Mist
+ROM\118\27.dat, Carbuncle: Searing Light
+ROM\118\28.dat, Fenrir: Moonlit Charge
+ROM\118\29.dat, Fenrir: Crescent Fang
+ROM\118\30.dat, Fenrir: Lunar Cry
+ROM\118\31.dat, Fenrir: Lunar Roar?
+ROM\118\32.dat, Fenrir: Eclipse Bite
+ROM\118\33.dat, Fenrir: Ecliptic Growl
+ROM\118\34.dat, Fenrir: Ecliptic Howl
+ROM\119\52.dat, Fenrir: Lunar Roar
+ROM\246\68.dat, Fenrir: Lunar Bay
+ROM\118\35.dat, Fenrir: Howling Moon
+ROM\118\36.dat, Ifrit: Punch
+ROM\118\37.dat, Ifrit: Fire II
+ROM\118\38.dat, Ifrit: Burning Strike
+ROM\118\39.dat, Ifrit: Double Punch
+ROM\118\40.dat, Ifrit: Crimson Howl
+ROM\118\41.dat, Ifrit: Fire IV
+ROM\118\42.dat, Ifrit: Flaming Crush
+ROM\118\43.dat, Ifrit: Meteor Strike
+ROM\118\44.dat, Ifrit: Inferno
+ROM\118\45.dat, Titan: Rock Throw
+ROM\118\46.dat, Titan: Stone II
+ROM\118\47.dat, Titan: Rock Buster
+ROM\118\48.dat, Titan: Megalith Throw
+ROM\118\49.dat, Titan: Earthen Ward
+ROM\118\50.dat, Titan: Stone IV
+ROM\118\51.dat, Titan: Mountain Buster
+ROM\118\52.dat, Titan: Geocrush
+ROM\254\115.dat, Titan: Earthen Armor
+ROM\118\53.dat, Titan: Earthen Fury
+ROM\118\54.dat, Leviathan: Barracuda Dive
+ROM\118\55.dat, Leviathan: Water II
+ROM\118\56.dat, Leviathan: Tail Whip
+ROM\118\57.dat, Leviathan: Spring Water
+ROM\118\58.dat, Leviathan: Slowga
+ROM\118\59.dat, Leviathan: Water IV
+ROM\118\60.dat, Leviathan: Spinning Dive
+ROM\118\61.dat, Leviathan: Grand Fall
+ROM\254\116.dat, Leviathan: Tidal Roar 
+ROM\118\62.dat, Leviathan: Tidal Wave
+ROM\118\63.dat, Garuda: Claw
+ROM\118\64.dat, Garuda: Aero II
+ROM\118\65.dat, Garuda: Whispering Wind
+ROM\118\66.dat, Garuda: Hastega
+ROM\118\67.dat, Garuda: Aerial Armor
+ROM\118\68.dat, Garuda: Aero IV
+ROM\118\69.dat, Garuda: Predator Claws
+ROM\118\70.dat, Garuda: Wind Blade
+ROM\118\71.dat, Garuda: Aerial Blast
+ROM\118\72.dat, Shiva: Axe Kick
+ROM\118\73.dat, Shiva: Blizzard II
+ROM\118\74.dat, Shiva: Frost Armor
+ROM\118\75.dat, Shiva: Sleepga
+ROM\118\76.dat, Shiva: Double Slap
+ROM\118\77.dat, Shiva: Blizzard IV
+ROM\118\78.dat, Shiva: Rush
+ROM\118\79.dat, Shiva: Heavenly Strike
+ROM\118\80.dat, Shiva: Diamond Dust
+ROM\118\81.dat, Ramuh: Shock Strike
+ROM\118\82.dat, Ramuh: Thunder II
+ROM\118\83.dat, Ramuh: Rolling Thunder
+ROM\118\84.dat, Ramuh: Thunderspark
+ROM\118\85.dat, Ramuh: Lightning Armor
+ROM\118\86.dat, Ramuh: Thunder IV
+ROM\118\87.dat, Ramuh: Chaotic Strike
+ROM\118\88.dat, Ramuh: Thunderstorm
+ROM\118\89.dat, Ramuh: Judgment Bolt
+ROM\159\64.dat, Diabolos: Camisado
+ROM\159\65.dat, Diabolos: Somnolence
+ROM\159\66.dat, Diabolos: Noctoshield
+ROM\159\67.dat, Diabolos: Ultimate Terror
+ROM\159\68.dat, Diabolos: Dream Shroud
+ROM\159\69.dat, Diabolos: Nightmare
+ROM\159\70.dat, Diabolos: JRFJA
+ROM\159\71.dat, Diabolos: Nether Blast
+ROM\246\69.dat, Diabolos: Night Terror
+ROM\159\72.dat, Diabolos: Ruinous Omen
+ROM\238\58.dat, Odin: Zantetsuken
+ROM\238\84.dat, Alexander: Perfect Defense
 
 //連携
 ROM\13\9.DAT,収縮
@@ -471,7 +810,7 @@ ROM\15\95.DAT,チャクラ
 ROM\15\96.DAT,ためる
 ROM\15\97.DAT,かまえる
 ROM\15\98.DAT,とんずら
-ROM\15\99.DAT,かくれる / カモフラージュ
+ROM\15\99.DAT,かくれる \ カモフラージュ
 ROM\15\100.DAT,センチネル
 ROM\15\101.DAT,ラストリゾート
 ROM\15\102.DAT,あやつる
@@ -511,13 +850,13 @@ ROM\92\114.DAT,いたわる
 ROM\95\82.DAT,かばう
 ROM\98\3.DAT,挑発 (コンフリクト)
 ROM\98\4.DAT,コンバート
-//4501,ksyo
-//4502,yada
-//4503,def2
+ROM\98\5.DAT,ksyo
+ROM\98\6.DAT,yada
+ROM\98\7.DAT,def2
 ROM\98\8.DAT,気孔弾
 ROM\98\9.DAT,微塵がくれ
 ROM\98\10.DAT,ペットコマンド
-//4507,zeta
+ROM\118\120.DAT,アストラルフロー
 ROM\118\120.DAT,明鏡止水
 ROM\159\113.DAT,竜剣
 ROM\164\95.DAT,ブルーチェーン
@@ -545,6 +884,77 @@ ROM\170\24.DAT,ナイチンゲール
 ROM\170\25.DAT,トルバドゥール
 ROM\170\80.DAT,八双
 ROM\170\81.DAT,星眼
+ROM\184\78.DAT,Convergence
+ROM\184\79.DAT,Diffusion
+ROM\184\80.DAT,Snake Eye
+ROM\184\81.DAT,Fold
+ROM\185\29.DAT,Role Reversal
+ROM\185\30.DAT,Ventriloquy
+ROM\195\112.DAT,Light Arts
+ROM\195\113.DAT,Penury
+ROM\195\114.DAT,Celerity
+ROM\195\115.DAT,Rapture
+ROM\195\116.DAT,Accession
+ROM\195\117.DAT,Dark Arts
+ROM\195\121.DAT,Parsimony
+ROM\195\122.DAT,Alacrity
+ROM\195\123.DAT,Ebullience
+ROM\195\124.DAT,Manifestation
+ROM\196\89.DAT,Animated Flourish
+ROM\196\102.DAT,Trance
+ROM\196\105.DAT,Accomplice
+ROM\196\108.DAT,Tabula Rasa
+ROM\197\67.DAT,Modus Veritas
+ROM\197\110.DAT,Retaliation
+ROM\197\111.DAT,Pianissimo
+ROM\197\112.DAT,sm_t
+ROM\197\113.DAT,Deep Breathing
+ROM\197\126.DAT,Footwork
+ROM\197\127.DAT,Collaborator
+ROM\198\0.DAT,Sekkanoki
+ROM\198\1.DAT,nin_
+ROM\198\2.DAT,Elemental Siphon
+ROM\198\46.DAT,Sublimation
+ROM\198\47.DAT,gak_
+ROM\198\48.DAT,Addendum: White
+ROM\198\49.DAT,Addendum: Black
+ROM\199\78.DAT,hmf_
+ROM\218\22.DAT,Saber Dance
+ROM\218\23.DAT,Fan Dance
+ROM\218\104.DAT,Altruism
+ROM\218\105.DAT,Tranquility
+ROM\218\106.DAT,Focalization
+ROM\218\107.DAT,Equanimity
+ROM\219\11.DAT,Enlightenment
+ROM\221\64.DAT,Composure
+ROM\221\75.DAT,Afflatus Solace
+ROM\221\76.DAT,Afflatus Misery
+ROM\224\25.DAT,Yonin
+ROM\224\26.DAT,Innin
+ROM\246\103.DAT,Restraint
+ROM\246\104.DAT,Perfect Counter
+ROM\246\105.DAT,Mana Wall
+ROM\246\106.DAT,Divine Emblem
+ROM\246\107.DAT,Nether Void
+ROM\246\108.DAT,Double Shot
+ROM\246\109.DAT,Sengikori
+ROM\246\110.DAT,Futae
+ROM\246\111.DAT,Tactical Switch
+ROM\246\112.DAT,Presto
+ROM\246\113.DAT,Climatic Flourish
+ROM\246\114.DAT,Libra
+ROM\255\46.DAT,pc_l
+ROM\259\107.DAT,Sepulcher
+ROM\259\108.DAT,Arcane Crest
+ROM\259\109.DAT,Hamanoha
+ROM\259\110.DAT,Dragon Breaker
+ROM\261\41.DAT,Enmity Douse
+ROM\261\111.DAT,Conspirator
+ROM\262\49.DAT,Blood Rage
+ROM\262\50.DAT,Impetus
+ROM\262\52.DAT,Perpetuance
+ROM\262\53,Immanence
+ROM\262\97,Triple Shot
 
 //アイテム
 ROM\16\41.DAT,毒治癒
@@ -597,13 +1007,11 @@ ROM\119\89.DAT,崑崙八仙
 ROM\119\90.DAT,金剛稲穂
 ROM\119\91.DAT,冥府独楽
 ROM\119\92.DAT,エアボーン
-ROM\172\85.DAT,ポップスター
-ROM\172\86.DAT,ブリリアントスノー
-ROM\172\87.DAT,スパークルハンド
+
 ROM\128\97.DAT,エアライダー
 //4967,mes 
 ROM\131\10.DAT,桜花爛漫
-ROM\172\89.DAT,ル・パピヨン
+
 ROM\136\79.DAT,クラクラー
 ROM\136\79.DAT,クラクラー
 ROM\143\4.DAT,祭団扇
@@ -643,6 +1051,23 @@ ROM\157\74.DAT,サンダー
 ROM\168\13.DAT,ダイス
 ROM\169\76.DAT,伊達提灯
 ROM\169\107.DAT,無鉄砲
+ROM\172\85.DAT,ポップスター
+ROM\172\86.DAT,ブリリアントスノー
+ROM\172\87.DAT,スパークルハンド
+ROM\172\88.dat,mes 
+ROM\172\89.DAT,ル・パピヨン
+ROM\181\88.dat,Angel wings
+ROM\187\48.dat,Pankration
+ROM\204\2.dat,Firecracker
+ROM\215\108.dat,Teleport
+ROM\226\39.dat,hana
+ROM\263\43.dat,Marine Bliss
+ROM\263\44.dat,Falling Star
+ROM\263\54.dat,Rengedama
+ROM\263\97.dat,Shisai Kaboku
+ROM\268\23.dat,pup_
+ROM\282\2.dat,Mog Missle
+ROM\282\3.dat,Bubble Breeze
 
 //その他
 ROM\12\9.DAT,デジョン (イベント)
