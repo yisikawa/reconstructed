@@ -569,16 +569,27 @@ int WaveBufferPCM::SaveWaveData(HANDLE hFile)
 }
 
 // load sound .spw for the sound element
+SoundElement::SoundElement()
+    : chunk(NULL), curTime(0), maxTime(0), field0c(0), file(NULL),
+      soundNo(0), started(0)
+{
+}
+
+SoundElement::~SoundElement()
+{
+}
+
 BOOL InitSoundElement(SoundElement* s, BYTE* chunk)
 {
+    if (!s || !chunk) return FALSE;
     s->chunk = chunk;
     s->curTime = 0;
-    DWORD no = *(DWORD*)(chunk + 0x18);
+    DWORD no = 0;
+    memcpy(&no, chunk + 0x18, sizeof(no));
     s->soundNo = no;
     char fname[256];
     if (LoadSe(no, fname)) {
-        WaveBuffer* w = ImgLoad(fname);
-        s->wave = w;
+        s->wave.reset(ImgLoad(fname));
     }
     return TRUE;
 }
@@ -586,22 +597,24 @@ BOOL InitSoundElement(SoundElement* s, BYTE* chunk)
 // find chunk type 0x3d and init sound element
 BOOL ParseSoundElement(SoundElement* s, FFXIFile* file, int id)
 {
-    if (!file->pdat || file->dwSize == 0) return FALSE;
-    DWORD flags = *(DWORD*)(file->pdat + 4);
+    if (!s || !file || !file->pdat || file->dwSize < 32) return FALSE;
+    DWORD flags = 0;
+    memcpy(&flags, file->pdat + 4, sizeof(flags));
     if (((flags & 0x7f) != 1) || (((flags >> 7) & 0x7ffff) == 0) ||
-        (((flags >> 7) & 0x7ffff) * 16 > file->dwSize)) return FALSE;
+        (((flags >> 7) & 0x7ffff) * 16u > (size_t)file->dwSize)) return FALSE;
     DATHEAD* chunk = file->FindChunk((DWORD)id, 0x3d);
     if (!chunk) return FALSE;
+    ChunkView view = GetChunkView((const BYTE*)chunk, file);
+    if (!view.IsValid() || !ChunkInRange(view, 0x18, 4)) return FALSE;
     s->file = file;
     return InitSoundElement(s, (BYTE*)chunk);
 }
 
 void SpawnSoundElement(Effect* e, int maxTime, int id)
 {
-    if (!e || e->soundCount >= MAX_EFFECT_CHILDREN) return;
+    if (!e || e->sounds.size() >= MAX_EFFECT_CHILDREN) return;
     SoundElement* s = new SoundElement();
-    ZeroMemory(s, sizeof(SoundElement));
     s->maxTime = maxTime;
-    e->sounds[e->soundCount++] = s;
+    e->sounds.push_back(s);
     ParseSoundElement(s, e->file, id);
 }

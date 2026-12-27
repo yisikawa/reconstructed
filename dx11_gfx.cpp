@@ -228,75 +228,78 @@ static bool EnsureHudSurface(int width, int height)
 // Pipeline bindings captured before a HUD draw and restored afterwards.
 struct HudSavedState
 {
-    ID3D11BlendState* blendState;
+    ComPtr<ID3D11BlendState> blendState;
     FLOAT blendFactor[4];
     UINT sampleMask;
-    ID3D11DepthStencilState* depthStencilState;
+    ComPtr<ID3D11DepthStencilState> depthStencilState;
     UINT stencilRef;
-    ID3D11RasterizerState* rasterizerState;
+    ComPtr<ID3D11RasterizerState> rasterizerState;
     UINT viewportCount;
     D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
-    ID3D11InputLayout* inputLayout;
+    ComPtr<ID3D11InputLayout> inputLayout;
     D3D11_PRIMITIVE_TOPOLOGY topology;
-    ID3D11Buffer* vertexBuffer;
+    ComPtr<ID3D11Buffer> vertexBuffer;
     UINT vertexStride;
     UINT vertexOffset;
-    ID3D11VertexShader* vertexShader;
-    ID3D11PixelShader* pixelShader;
-    ID3D11Buffer* vsConstantBuffer;
-    ID3D11Buffer* psConstantBuffer;
-    ID3D11ShaderResourceView* psShaderResource;
-    ID3D11SamplerState* psSampler;
+    ComPtr<ID3D11VertexShader> vertexShader;
+    ComPtr<ID3D11PixelShader> pixelShader;
+    ComPtr<ID3D11Buffer> vsConstantBuffer;
+    ComPtr<ID3D11Buffer> psConstantBuffer;
+    ComPtr<ID3D11ShaderResourceView> psShaderResource;
+    ComPtr<ID3D11SamplerState> psSampler;
+
+    HudSavedState()
+        : sampleMask(0), stencilRef(0), viewportCount(0),
+          topology(D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED),
+          vertexStride(0), vertexOffset(0)
+    {
+        ZeroMemory(blendFactor, sizeof(blendFactor));
+        ZeroMemory(viewports, sizeof(viewports));
+    }
 };
 
 static void SaveHudState(HudSavedState* s)
 {
-    ZeroMemory(s, sizeof(*s));
+    if (!s) return;
+    *s = HudSavedState();
     if (!g_pContext) return;
-    g_pContext->OMGetBlendState(&s->blendState, s->blendFactor, &s->sampleMask);
-    g_pContext->OMGetDepthStencilState(&s->depthStencilState, &s->stencilRef);
-    g_pContext->RSGetState(&s->rasterizerState);
+    g_pContext->OMGetBlendState(s->blendState.GetAddressOf(), s->blendFactor, &s->sampleMask);
+    g_pContext->OMGetDepthStencilState(s->depthStencilState.GetAddressOf(), &s->stencilRef);
+    g_pContext->RSGetState(s->rasterizerState.GetAddressOf());
     s->viewportCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     g_pContext->RSGetViewports(&s->viewportCount, s->viewports);
-    g_pContext->IAGetInputLayout(&s->inputLayout);
+    g_pContext->IAGetInputLayout(s->inputLayout.GetAddressOf());
     g_pContext->IAGetPrimitiveTopology(&s->topology);
-    g_pContext->IAGetVertexBuffers(0, 1, &s->vertexBuffer, &s->vertexStride, &s->vertexOffset);
-    g_pContext->VSGetShader(&s->vertexShader, NULL, NULL);
-    g_pContext->PSGetShader(&s->pixelShader, NULL, NULL);
-    g_pContext->VSGetConstantBuffers(0, 1, &s->vsConstantBuffer);
-    g_pContext->PSGetConstantBuffers(0, 1, &s->psConstantBuffer);
-    g_pContext->PSGetShaderResources(0, 1, &s->psShaderResource);
-    g_pContext->PSGetSamplers(0, 1, &s->psSampler);
+    g_pContext->IAGetVertexBuffers(0, 1, s->vertexBuffer.GetAddressOf(),
+                                   &s->vertexStride, &s->vertexOffset);
+    g_pContext->VSGetShader(s->vertexShader.GetAddressOf(), NULL, NULL);
+    g_pContext->PSGetShader(s->pixelShader.GetAddressOf(), NULL, NULL);
+    g_pContext->VSGetConstantBuffers(0, 1, s->vsConstantBuffer.GetAddressOf());
+    g_pContext->PSGetConstantBuffers(0, 1, s->psConstantBuffer.GetAddressOf());
+    g_pContext->PSGetShaderResources(0, 1, s->psShaderResource.GetAddressOf());
+    g_pContext->PSGetSamplers(0, 1, s->psSampler.GetAddressOf());
 }
 
 static void RestoreHudState(HudSavedState* s)
 {
+    if (!s) return;
     if (g_pContext) {
-        g_pContext->OMSetBlendState(s->blendState, s->blendFactor, s->sampleMask);
-        g_pContext->OMSetDepthStencilState(s->depthStencilState, s->stencilRef);
-        g_pContext->RSSetState(s->rasterizerState);
+        g_pContext->OMSetBlendState(s->blendState.Get(), s->blendFactor, s->sampleMask);
+        g_pContext->OMSetDepthStencilState(s->depthStencilState.Get(), s->stencilRef);
+        g_pContext->RSSetState(s->rasterizerState.Get());
         g_pContext->RSSetViewports(s->viewportCount, s->viewports);
-        g_pContext->IASetInputLayout(s->inputLayout);
+        g_pContext->IASetInputLayout(s->inputLayout.Get());
         g_pContext->IASetPrimitiveTopology(s->topology);
-        g_pContext->IASetVertexBuffers(0, 1, &s->vertexBuffer, &s->vertexStride, &s->vertexOffset);
-        g_pContext->VSSetShader(s->vertexShader, NULL, 0);
-        g_pContext->PSSetShader(s->pixelShader, NULL, 0);
-        g_pContext->VSSetConstantBuffers(0, 1, &s->vsConstantBuffer);
-        g_pContext->PSSetConstantBuffers(0, 1, &s->psConstantBuffer);
-        g_pContext->PSSetShaderResources(0, 1, &s->psShaderResource);
-        g_pContext->PSSetSamplers(0, 1, &s->psSampler);
+        g_pContext->IASetVertexBuffers(0, 1, s->vertexBuffer.GetAddressOf(),
+                                       &s->vertexStride, &s->vertexOffset);
+        g_pContext->VSSetShader(s->vertexShader.Get(), NULL, 0);
+        g_pContext->PSSetShader(s->pixelShader.Get(), NULL, 0);
+        g_pContext->VSSetConstantBuffers(0, 1, s->vsConstantBuffer.GetAddressOf());
+        g_pContext->PSSetConstantBuffers(0, 1, s->psConstantBuffer.GetAddressOf());
+        g_pContext->PSSetShaderResources(0, 1, s->psShaderResource.GetAddressOf());
+        g_pContext->PSSetSamplers(0, 1, s->psSampler.GetAddressOf());
     }
-    HudRelease(s->blendState);
-    HudRelease(s->depthStencilState);
-    HudRelease(s->rasterizerState);
-    HudRelease(s->inputLayout);
-    HudRelease(s->vertexBuffer);
-    HudRelease(s->vertexShader);
-    HudRelease(s->pixelShader);
-    HudRelease(s->vsConstantBuffer);
-    HudRelease(s->psConstantBuffer);
-    HudRelease(s->psShaderResource);
-    HudRelease(s->psSampler);
+    *s = HudSavedState();
 }
 
 static void DrawHudQuad(const RECT& dst, DWORD color)
@@ -687,11 +690,11 @@ BOOL InitD3D(HWND hwnd)
     if (FAILED(hr) || !g_pSwapChain || !g_pDevice || !g_pContext)
         return FailInitD3D();
 
-    ID3D11Texture2D* backBuffer = NULL;
-    hr = g_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&backBuffer);
+    ComPtr<ID3D11Texture2D> backBuffer;
+    hr = g_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D),
+                                 (void**)backBuffer.GetAddressOf());
     if (FAILED(hr) || !backBuffer) return FailInitD3D();
-    hr = g_pDevice->CreateRenderTargetView(backBuffer, NULL, &g_pRTV);
-    backBuffer->Release();
+    hr = g_pDevice->CreateRenderTargetView(backBuffer.Get(), NULL, &g_pRTV);
     if (FAILED(hr) || !g_pRTV) return FailInitD3D();
 
     D3D11_TEXTURE2D_DESC depthDesc;
@@ -706,11 +709,10 @@ BOOL InitD3D(HWND hwnd)
     depthDesc.Usage = D3D11_USAGE_DEFAULT;
     depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
 
-    ID3D11Texture2D* depthTex = NULL;
-    hr = g_pDevice->CreateTexture2D(&depthDesc, NULL, &depthTex);
+    ComPtr<ID3D11Texture2D> depthTex;
+    hr = g_pDevice->CreateTexture2D(&depthDesc, NULL, depthTex.GetAddressOf());
     if (FAILED(hr) || !depthTex) return FailInitD3D();
-    hr = g_pDevice->CreateDepthStencilView(depthTex, NULL, &g_pDSV);
-    depthTex->Release();
+    hr = g_pDevice->CreateDepthStencilView(depthTex.Get(), NULL, &g_pDSV);
     if (FAILED(hr) || !g_pDSV) return FailInitD3D();
 
     g_pContext->OMSetRenderTargets(1, &g_pRTV, g_pDSV);
@@ -762,7 +764,7 @@ void RenderFrame(void)
 
     BOOL haveEffect = (g_effectFile.pdat != NULL &&
                        g_effectFile.dwSize != 0 &&
-                       g_pEffect != NULL);
+                       g_pEffect.get() != NULL);
 
     if (!haveEffect) {
         const float clearColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -782,7 +784,7 @@ void RenderFrame(void)
     };
     g_pContext->ClearRenderTargetView(g_pRTV, clearColor);
     g_pContext->ClearDepthStencilView(g_pDSV, D3D11_CLEAR_DEPTH, 1.0f, 0);
-    DrawEffectFrame(g_pEffect);
+    DrawEffectFrame(g_pEffect.get());
     HudDrawTextA(g_debugLog, &hud, 0, 0xFFFFFF00);
     g_pSwapChain->Present(0, 0);
 }

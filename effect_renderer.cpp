@@ -4,8 +4,7 @@
 
 EffectRenderer* g_pEffectRenderer = NULL;
 
-TexCacheEntry g_texCache[MAX_TEXTURES];
-int           g_texCount = 0;
+TextureCache g_textureCache;
 
 // -----------------------------------------------------------------------------
 // Embedded HLSL (compiled at runtime with D3DCompile)
@@ -54,6 +53,11 @@ static const D3D_SHADER_MACRO kColorOnlyLayoutDefines[] = {
     { NULL, NULL }
 };
 
+static const D3D_SHADER_MACRO kNoTextureDefines[] = {
+    { "GFX_NO_TEXTURE", "1" },
+    { NULL, NULL }
+};
+
 static const char kEffectPS[] =
     "Texture2D tex : register(t0);\n"
     "SamplerState samp : register(s0);\n"
@@ -77,6 +81,11 @@ static const char kEffectPS[] =
     "\n"
     "float4 PSMain(PSInput input) : SV_TARGET\n"
     "{\n"
+    "#ifdef GFX_NO_TEXTURE\n"
+    "    // No texture bound (e.g. ElementRing): the fixed-function texture\n"
+    "    // stage is inactive, so output the interpolated vertex color directly.\n"
+    "    return saturate(input.color);\n"
+    "#else\n"
     "    float4 diffuse = input.color;\n"
     "    float4 textureValue = tex.Sample(samp, input.uv);\n"
     "    float4 next;\n"
@@ -86,6 +95,7 @@ static const char kEffectPS[] =
     "    // ALPHAOP = MODULATE4X (ALPHAARG1 = TEXTURE, ALPHAARG2 = DIFFUSE)\n"
     "    next.a   = FfModulate4X(textureValue, diffuse).a;\n"
     "    return next;\n"
+    "#endif\n"
     "}\n";
 
 static const UINT kViewProjCBytes = sizeof(D3DXMATRIX) * 2;
@@ -148,22 +158,10 @@ static bool CompileShaderStage(const char* source, const D3D_SHADER_MACRO* defin
 // EffectRenderer
 // -----------------------------------------------------------------------------
 EffectRenderer::EffectRenderer()
-    : m_device(NULL), m_context(NULL), m_initialized(false),
-      m_vs(NULL), m_vsNoUv(NULL), m_ps(NULL),
-      m_rasterState(NULL), m_samplerState(NULL),
-      m_whiteSRV(NULL), m_cbViewProj(NULL),
-      m_groupDepth(0)
+    : m_initialized(false), m_groupDepth(0), m_defaultTextureActive(false)
 {
-    for (int i = 0; i < GFX_LAYOUT_COUNT; i++) {
-        m_inputLayouts[i] = NULL;
-        m_vb[i].buffer = NULL;
-        m_vb[i].capacityBytes = 0;
-    }
-    for (int i = 0; i < GFX_BLEND_COUNT; i++) m_blendStates[i] = NULL;
-    for (int i = 0; i < GFX_DEPTH_COUNT; i++) m_depthStates[i] = NULL;
     D3DXMatrixIdentity(&m_view);
     D3DXMatrixIdentity(&m_proj);
-    ZeroMemory(&m_snapshot, sizeof(m_snapshot));
 }
 
 EffectRenderer::~EffectRenderer()
@@ -187,37 +185,38 @@ bool EffectRenderer::Initialize(ID3D11Device* device, ID3D11DeviceContext* conte
     if (m_initialized) Shutdown();
 
     m_device = device;
-    m_device->AddRef();
     m_context = context;
-    m_context->AddRef();
 
     D3DXMatrixIdentity(&m_view);
     D3DXMatrixIdentity(&m_proj);
     m_groupDepth = 0;
-    ZeroMemory(&m_snapshot, sizeof(m_snapshot));
+    m_snapshot = StateSnapshot();
 
-    ID3DBlob* vsBlob = NULL;
-    ID3DBlob* vsNoUvBlob = NULL;
-    ID3DBlob* psBlob = NULL;
-    bool ok = CompileShaders(&vsBlob, &vsNoUvBlob, &psBlob);
+    ComPtr<ID3DBlob> vsBlob;
+    ComPtr<ID3DBlob> vsNoUvBlob;
+    ComPtr<ID3DBlob> psBlob;
+    ComPtr<ID3DBlob> psColorBlob;
+    bool ok = CompileShaders(vsBlob.GetAddressOf(), vsNoUvBlob.GetAddressOf(),
+                             psBlob.GetAddressOf(), psColorBlob.GetAddressOf());
     if (ok) {
         HRESULT hrVS = m_device->CreateVertexShader(vsBlob->GetBufferPointer(),
-                                                    vsBlob->GetBufferSize(), NULL, &m_vs);
+                                                    vsBlob->GetBufferSize(), NULL, m_vs.GetAddressOf());
         HRESULT hrVSNoUv = m_device->CreateVertexShader(vsNoUvBlob->GetBufferPointer(),
-                                                        vsNoUvBlob->GetBufferSize(), NULL, &m_vsNoUv);
+                                                        vsNoUvBlob->GetBufferSize(), NULL, m_vsNoUv.GetAddressOf());
         HRESULT hrPS = m_device->CreatePixelShader(psBlob->GetBufferPointer(),
-                                                   psBlob->GetBufferSize(), NULL, &m_ps);
-        if (FAILED(hrVS) || FAILED(hrVSNoUv) || FAILED(hrPS)) {
+                                                   psBlob->GetBufferSize(), NULL, m_ps.GetAddressOf());
+        HRESULT hrPSColor = m_device->CreatePixelShader(psColorBlob->GetBufferPointer(),
+                                                        psColorBlob->GetBufferSize(), NULL,
+                                                        m_psColor.GetAddressOf());
+        if (FAILED(hrVS) || FAILED(hrVSNoUv) || FAILED(hrPS) || FAILED(hrPSColor)) {
             LogRendererFailure("EffectRenderer: failed to create shader objects");
             ok = false;
         }
     }
-    if (ok) ok = CreateInputLayouts(vsBlob, vsNoUvBlob);
-    if (vsBlob) vsBlob->Release();
-    if (vsNoUvBlob) vsNoUvBlob->Release();
-    if (psBlob) psBlob->Release();
+    if (ok) ok = CreateInputLayouts(vsBlob.Get(), vsNoUvBlob.Get());
     if (ok) ok = CreateStates();
     if (ok) ok = CreateWhiteTexture();
+    if (ok) ok = CreateDefaultGrayTexture();
     if (ok) ok = CreateConstantBuffer();
     if (ok) ok = UploadViewProj();
     if (!ok) {
@@ -232,34 +231,35 @@ void EffectRenderer::Shutdown()
 {
     ReleaseSnapshot();
     for (int i = 0; i < GFX_LAYOUT_COUNT; i++) {
-        if (m_inputLayouts[i]) { m_inputLayouts[i]->Release(); m_inputLayouts[i] = NULL; }
-        if (m_vb[i].buffer) { m_vb[i].buffer->Release(); m_vb[i].buffer = NULL; }
+        m_inputLayouts[i].Reset();
+        m_vb[i].buffer.Reset();
         m_vb[i].capacityBytes = 0;
     }
-    for (int i = 0; i < GFX_BLEND_COUNT; i++) {
-        if (m_blendStates[i]) { m_blendStates[i]->Release(); m_blendStates[i] = NULL; }
-    }
-    for (int i = 0; i < GFX_DEPTH_COUNT; i++) {
-        if (m_depthStates[i]) { m_depthStates[i]->Release(); m_depthStates[i] = NULL; }
-    }
-    if (m_rasterState) { m_rasterState->Release(); m_rasterState = NULL; }
-    if (m_samplerState) { m_samplerState->Release(); m_samplerState = NULL; }
-    if (m_whiteSRV) { m_whiteSRV->Release(); m_whiteSRV = NULL; }
-    if (m_cbViewProj) { m_cbViewProj->Release(); m_cbViewProj = NULL; }
-    if (m_vs) { m_vs->Release(); m_vs = NULL; }
-    if (m_vsNoUv) { m_vsNoUv->Release(); m_vsNoUv = NULL; }
-    if (m_ps) { m_ps->Release(); m_ps = NULL; }
-    if (m_context) { m_context->Release(); m_context = NULL; }
-    if (m_device) { m_device->Release(); m_device = NULL; }
+    for (int i = 0; i < GFX_BLEND_COUNT; i++) m_blendStates[i].Reset();
+    for (int i = 0; i < GFX_DEPTH_COUNT; i++) m_depthStates[i].Reset();
+    m_rasterState.Reset();
+    m_samplerState.Reset();
+    m_whiteSRV.Reset();
+    m_defaultGraySRV.Reset();
+    m_defaultTextureActive = false;
+    m_cbViewProj.Reset();
+    m_vs.Reset();
+    m_vsNoUv.Reset();
+    m_ps.Reset();
+    m_psColor.Reset();
+    m_context.Reset();
+    m_device.Reset();
     m_initialized = false;
     m_groupDepth = 0;
 }
 
-bool EffectRenderer::CompileShaders(ID3DBlob** outVS, ID3DBlob** outVSNoUv, ID3DBlob** outPS)
+bool EffectRenderer::CompileShaders(ID3DBlob** outVS, ID3DBlob** outVSNoUv, ID3DBlob** outPS,
+                                    ID3DBlob** outPSColor)
 {
     *outVS = NULL;
     *outVSNoUv = NULL;
     *outPS = NULL;
+    *outPSColor = NULL;
     if (!CompileShaderStage(kEffectVS, NULL, "VSMain", "vs_4_0", "vertex", outVS))
         return false;
     if (!CompileShaderStage(kEffectVS, kColorOnlyLayoutDefines, "VSMain", "vs_4_0",
@@ -273,6 +273,16 @@ bool EffectRenderer::CompileShaders(ID3DBlob** outVS, ID3DBlob** outVSNoUv, ID3D
         (*outVSNoUv)->Release();
         *outVS = NULL;
         *outVSNoUv = NULL;
+        return false;
+    }
+    if (!CompileShaderStage(kEffectPS, kNoTextureDefines, "PSMain", "ps_4_0",
+                            "pixel (no texture)", outPSColor)) {
+        (*outVS)->Release();
+        (*outVSNoUv)->Release();
+        (*outPS)->Release();
+        *outVS = NULL;
+        *outVSNoUv = NULL;
+        *outPS = NULL;
         return false;
     }
     return true;
@@ -301,11 +311,11 @@ bool EffectRenderer::CreateInputLayouts(ID3DBlob* vsBytecode, ID3DBlob* vsNoUvBy
     const void* noUvBytecode = vsNoUvBytecode->GetBufferPointer();
     SIZE_T noUvBytecodeSize = vsNoUvBytecode->GetBufferSize();
     HRESULT hr1 = m_device->CreateInputLayout(kTexVertexElements, 3, bytecode, bytecodeSize,
-                                              &m_inputLayouts[GFX_LAYOUT_TEXVERTEX]);
+                                              m_inputLayouts[GFX_LAYOUT_TEXVERTEX].GetAddressOf());
     HRESULT hr2 = m_device->CreateInputLayout(kSimpleElements, 3, bytecode, bytecodeSize,
-                                              &m_inputLayouts[GFX_LAYOUT_SIMPLE]);
+                                              m_inputLayouts[GFX_LAYOUT_SIMPLE].GetAddressOf());
     HRESULT hr3 = m_device->CreateInputLayout(kColorElements, 2, noUvBytecode, noUvBytecodeSize,
-                                              &m_inputLayouts[GFX_LAYOUT_COLOR]);
+                                              m_inputLayouts[GFX_LAYOUT_COLOR].GetAddressOf());
     if (FAILED(hr1) || FAILED(hr2) || FAILED(hr3)) {
         char msg[192];
         _snprintf(msg, sizeof(msg) - 1,
@@ -342,16 +352,16 @@ static ID3D11BlendState* CreateBlendState(ID3D11Device* device, bool enable,
 
 bool EffectRenderer::CreateStates()
 {
-    m_blendStates[BLEND_DISABLED] = CreateBlendState(
-        m_device, false, D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_OP_ADD);
-    m_blendStates[BLEND_SRCALPHA_INVSRCALPHA] = CreateBlendState(
-        m_device, true, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD);
-    m_blendStates[BLEND_SRCALPHA_ONE] = CreateBlendState(
-        m_device, true, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD);
-    m_blendStates[BLEND_SRCALPHA_INVSRCALPHA_RS] = CreateBlendState(
-        m_device, true, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_REV_SUBTRACT);
-    m_blendStates[BLEND_SRCALPHA_ONE_RS] = CreateBlendState(
-        m_device, true, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_REV_SUBTRACT);
+    m_blendStates[BLEND_DISABLED].Attach(CreateBlendState(
+        m_device.Get(), false, D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_OP_ADD));
+    m_blendStates[BLEND_SRCALPHA_INVSRCALPHA].Attach(CreateBlendState(
+        m_device.Get(), true, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD));
+    m_blendStates[BLEND_SRCALPHA_ONE].Attach(CreateBlendState(
+        m_device.Get(), true, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD));
+    m_blendStates[BLEND_SRCALPHA_INVSRCALPHA_RS].Attach(CreateBlendState(
+        m_device.Get(), true, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_REV_SUBTRACT));
+    m_blendStates[BLEND_SRCALPHA_ONE_RS].Attach(CreateBlendState(
+        m_device.Get(), true, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_REV_SUBTRACT));
     for (int i = 0; i < GFX_BLEND_COUNT; i++) {
         if (!m_blendStates[i]) {
             LogRendererFailure("EffectRenderer: failed to create blend states");
@@ -375,7 +385,7 @@ bool EffectRenderer::CreateStates()
         desc.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
         desc.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
         desc.BackFace = desc.FrontFace;
-        if (FAILED(m_device->CreateDepthStencilState(&desc, &m_depthStates[i]))) {
+        if (FAILED(m_device->CreateDepthStencilState(&desc, m_depthStates[i].GetAddressOf()))) {
             LogRendererFailure("EffectRenderer: failed to create depth stencil states");
             return false;
         }
@@ -393,7 +403,7 @@ bool EffectRenderer::CreateStates()
     rasterDesc.ScissorEnable = FALSE;
     rasterDesc.MultisampleEnable = FALSE;
     rasterDesc.AntialiasedLineEnable = FALSE;
-    if (FAILED(m_device->CreateRasterizerState(&rasterDesc, &m_rasterState))) {
+    if (FAILED(m_device->CreateRasterizerState(&rasterDesc, m_rasterState.GetAddressOf()))) {
         LogRendererFailure("EffectRenderer: failed to create rasterizer state");
         return false;
     }
@@ -409,7 +419,7 @@ bool EffectRenderer::CreateStates()
     samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
     samplerDesc.MinLOD = 0.0f;
     samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
-    if (FAILED(m_device->CreateSamplerState(&samplerDesc, &m_samplerState))) {
+    if (FAILED(m_device->CreateSamplerState(&samplerDesc, m_samplerState.GetAddressOf()))) {
         LogRendererFailure("EffectRenderer: failed to create sampler state");
         return false;
     }
@@ -435,16 +445,52 @@ bool EffectRenderer::CreateWhiteTexture()
     desc.Usage = D3D11_USAGE_IMMUTABLE;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 
-    ID3D11Texture2D* texture = NULL;
-    HRESULT hr = m_device->CreateTexture2D(&desc, &initData, &texture);
+    ComPtr<ID3D11Texture2D> texture;
+    HRESULT hr = m_device->CreateTexture2D(&desc, &initData, texture.GetAddressOf());
     if (FAILED(hr) || !texture) {
         LogRendererFailure("EffectRenderer: failed to create default white texture");
         return false;
     }
-    hr = m_device->CreateShaderResourceView(texture, NULL, &m_whiteSRV);
-    texture->Release();
+    hr = m_device->CreateShaderResourceView(texture.Get(), NULL, m_whiteSRV.GetAddressOf());
     if (FAILED(hr) || !m_whiteSRV) {
         LogRendererFailure("EffectRenderer: failed to create default white SRV");
+        return false;
+    }
+    return true;
+}
+
+// AltanaView's fallback texture bound for groups with flag 0x100000
+// (DAT_0045d53c): 4x4 solid A8R8G8B8 (R=128, G=128, B=128, A=32).
+bool EffectRenderer::CreateDefaultGrayTexture()
+{
+    DWORD pixels[16];
+    for (int i = 0; i < 16; i++) pixels[i] = 0x20808080u;
+    D3D11_SUBRESOURCE_DATA initData;
+    ZeroMemory(&initData, sizeof(initData));
+    initData.pSysMem = pixels;
+    initData.SysMemPitch = 4 * sizeof(DWORD);
+
+    D3D11_TEXTURE2D_DESC desc;
+    ZeroMemory(&desc, sizeof(desc));
+    desc.Width = 4;
+    desc.Height = 4;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    ComPtr<ID3D11Texture2D> texture;
+    HRESULT hr = m_device->CreateTexture2D(&desc, &initData, texture.GetAddressOf());
+    if (FAILED(hr) || !texture) {
+        LogRendererFailure("EffectRenderer: failed to create default gray texture");
+        return false;
+    }
+    hr = m_device->CreateShaderResourceView(texture.Get(), NULL,
+                                            m_defaultGraySRV.GetAddressOf());
+    if (FAILED(hr) || !m_defaultGraySRV) {
+        LogRendererFailure("EffectRenderer: failed to create default gray SRV");
         return false;
     }
     return true;
@@ -458,7 +504,7 @@ bool EffectRenderer::CreateConstantBuffer()
     desc.Usage = D3D11_USAGE_DYNAMIC;
     desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    if (FAILED(m_device->CreateBuffer(&desc, NULL, &m_cbViewProj))) {
+    if (FAILED(m_device->CreateBuffer(&desc, NULL, m_cbViewProj.GetAddressOf()))) {
         LogRendererFailure("EffectRenderer: failed to create view/projection constant buffer");
         return false;
     }
@@ -470,12 +516,12 @@ bool EffectRenderer::UploadViewProj()
     if (!m_context || !m_cbViewProj) return false;
     D3D11_MAPPED_SUBRESOURCE mapped;
     ZeroMemory(&mapped, sizeof(mapped));
-    HRESULT hr = m_context->Map(m_cbViewProj, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+    HRESULT hr = m_context->Map(m_cbViewProj.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
     if (FAILED(hr) || !mapped.pData) return false;
     static_assert(sizeof(D3DXMATRIX) == 64, "D3DXMATRIX must be 16 floats");
     memcpy(mapped.pData, &m_view, sizeof(D3DXMATRIX));
     memcpy((BYTE*)mapped.pData + sizeof(D3DXMATRIX), &m_proj, sizeof(D3DXMATRIX));
-    m_context->Unmap(m_cbViewProj, 0);
+    m_context->Unmap(m_cbViewProj.Get(), 0);
     return true;
 }
 
@@ -505,9 +551,9 @@ bool EffectRenderer::EnsureVertexBuffer(int layout, UINT requiredBytes)
     desc.Usage = D3D11_USAGE_DYNAMIC;
     desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-    ID3D11Buffer* newBuffer = NULL;
-    if (FAILED(m_device->CreateBuffer(&desc, NULL, &newBuffer))) return false;
-    if (vb.buffer) vb.buffer->Release();
+    ComPtr<ID3D11Buffer> newBuffer;
+    if (FAILED(m_device->CreateBuffer(&desc, NULL, newBuffer.GetAddressOf())))
+        return false;
     vb.buffer = newBuffer;
     vb.capacityBytes = newCapacity;
     return true;
@@ -530,21 +576,27 @@ bool EffectRenderer::DrawPrimitives(GfxVertexLayout layout, GfxTexture* texture,
     DynamicVertexBuffer& vb = m_vb[layout];
     D3D11_MAPPED_SUBRESOURCE mapped;
     ZeroMemory(&mapped, sizeof(mapped));
-    HRESULT hr = m_context->Map(vb.buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+    HRESULT hr = m_context->Map(vb.buffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
     if (FAILED(hr) || !mapped.pData) return false;
     memcpy(mapped.pData, vertices, bytes);
-    m_context->Unmap(vb.buffer, 0);
+    m_context->Unmap(vb.buffer.Get(), 0);
 
-    ID3D11ShaderResourceView* srv = texture ? texture : m_whiteSRV;
+    const bool noTexture = (!texture && !m_defaultTextureActive);
+    ID3D11ShaderResourceView* srv = texture;
+    if (!srv) {
+        srv = (m_defaultTextureActive && m_defaultGraySRV)
+                  ? m_defaultGraySRV.Get()
+                  : m_whiteSRV.Get();
+    }
     UINT offset = 0;
-    m_context->IASetInputLayout(m_inputLayouts[layout]);
-    m_context->IASetVertexBuffers(0, 1, &vb.buffer, &stride, &offset);
+    m_context->IASetInputLayout(m_inputLayouts[layout].Get());
+    m_context->IASetVertexBuffers(0, 1, vb.buffer.GetAddressOf(), &stride, &offset);
     m_context->IASetPrimitiveTopology(topology);
-    m_context->VSSetShader(layout == GFX_LAYOUT_COLOR ? m_vsNoUv : m_vs, NULL, 0);
-    m_context->PSSetShader(m_ps, NULL, 0);
-    m_context->VSSetConstantBuffers(0, 1, &m_cbViewProj);
+    m_context->VSSetShader(layout == GFX_LAYOUT_COLOR ? m_vsNoUv.Get() : m_vs.Get(), NULL, 0);
+    m_context->PSSetShader(noTexture ? m_psColor.Get() : m_ps.Get(), NULL, 0);
+    m_context->VSSetConstantBuffers(0, 1, m_cbViewProj.GetAddressOf());
     m_context->PSSetShaderResources(0, 1, &srv);
-    m_context->PSSetSamplers(0, 1, &m_samplerState);
+    m_context->PSSetSamplers(0, 1, m_samplerState.GetAddressOf());
     m_context->Draw(vertexCount, 0);
     return true;
 }
@@ -556,6 +608,7 @@ void EffectRenderer::SetGroupStates(DWORD groupFlags, DWORD blendFlags, bool ove
     int blendIndex;
     bool zEnable;
     bool zWrite;
+    m_defaultTextureActive = !overridePass && (groupFlags & 0x100000u) != 0;
     if (overridePass) {
         // Second (override) pass: additive destination, depth test/write off.
         blendIndex = BLEND_SRCALPHA_ONE;
@@ -573,67 +626,58 @@ void EffectRenderer::SetGroupStates(DWORD groupFlags, DWORD blendFlags, bool ove
     }
 
     static const FLOAT kDefaultBlendFactor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-    m_context->OMSetBlendState(m_blendStates[blendIndex], kDefaultBlendFactor, 0xffffffffu);
-    m_context->OMSetDepthStencilState(m_depthStates[DepthStateIndex(zEnable, zWrite)], 0);
+    m_context->OMSetBlendState(m_blendStates[blendIndex].Get(), kDefaultBlendFactor, 0xffffffffu);
+    m_context->OMSetDepthStencilState(m_depthStates[DepthStateIndex(zEnable, zWrite)].Get(), 0);
 }
 
 void EffectRenderer::SaveBindings()
 {
-    ZeroMemory(&m_snapshot, sizeof(m_snapshot));
+    m_snapshot = StateSnapshot();
     if (!m_context) return;
-    m_context->OMGetBlendState(&m_snapshot.blendState, m_snapshot.blendFactor, &m_snapshot.sampleMask);
-    m_context->OMGetDepthStencilState(&m_snapshot.depthStencilState, &m_snapshot.stencilRef);
-    m_context->RSGetState(&m_snapshot.rasterizerState);
+    m_context->OMGetBlendState(m_snapshot.blendState.GetAddressOf(),
+                               m_snapshot.blendFactor, &m_snapshot.sampleMask);
+    m_context->OMGetDepthStencilState(m_snapshot.depthStencilState.GetAddressOf(),
+                                      &m_snapshot.stencilRef);
+    m_context->RSGetState(m_snapshot.rasterizerState.GetAddressOf());
     m_snapshot.viewportCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     m_context->RSGetViewports(&m_snapshot.viewportCount, m_snapshot.viewports);
-    m_context->IAGetInputLayout(&m_snapshot.inputLayout);
+    m_context->IAGetInputLayout(m_snapshot.inputLayout.GetAddressOf());
     m_context->IAGetPrimitiveTopology(&m_snapshot.topology);
-    m_context->IAGetVertexBuffers(0, 1, &m_snapshot.vertexBuffer,
+    m_context->IAGetVertexBuffers(0, 1, m_snapshot.vertexBuffer.GetAddressOf(),
                                   &m_snapshot.vertexStride, &m_snapshot.vertexOffset);
-    m_context->VSGetShader(&m_snapshot.vertexShader, NULL, NULL);
-    m_context->PSGetShader(&m_snapshot.pixelShader, NULL, NULL);
-    m_context->VSGetConstantBuffers(0, 1, &m_snapshot.vsConstantBuffer);
-    m_context->PSGetConstantBuffers(0, 1, &m_snapshot.psConstantBuffer);
-    m_context->PSGetShaderResources(0, 1, &m_snapshot.psShaderResource);
-    m_context->PSGetSamplers(0, 1, &m_snapshot.psSampler);
+    m_context->VSGetShader(m_snapshot.vertexShader.GetAddressOf(), NULL, NULL);
+    m_context->PSGetShader(m_snapshot.pixelShader.GetAddressOf(), NULL, NULL);
+    m_context->VSGetConstantBuffers(0, 1, m_snapshot.vsConstantBuffer.GetAddressOf());
+    m_context->PSGetConstantBuffers(0, 1, m_snapshot.psConstantBuffer.GetAddressOf());
+    m_context->PSGetShaderResources(0, 1, m_snapshot.psShaderResource.GetAddressOf());
+    m_context->PSGetSamplers(0, 1, m_snapshot.psSampler.GetAddressOf());
 }
 
 void EffectRenderer::RestoreBindings()
 {
     if (m_context) {
-        m_context->OMSetBlendState(m_snapshot.blendState, m_snapshot.blendFactor,
+        m_context->OMSetBlendState(m_snapshot.blendState.Get(), m_snapshot.blendFactor,
                                    m_snapshot.sampleMask);
-        m_context->OMSetDepthStencilState(m_snapshot.depthStencilState, m_snapshot.stencilRef);
-        m_context->RSSetState(m_snapshot.rasterizerState);
+        m_context->OMSetDepthStencilState(m_snapshot.depthStencilState.Get(), m_snapshot.stencilRef);
+        m_context->RSSetState(m_snapshot.rasterizerState.Get());
         m_context->RSSetViewports(m_snapshot.viewportCount, m_snapshot.viewports);
-        m_context->IASetInputLayout(m_snapshot.inputLayout);
+        m_context->IASetInputLayout(m_snapshot.inputLayout.Get());
         m_context->IASetPrimitiveTopology(m_snapshot.topology);
-        m_context->IASetVertexBuffers(0, 1, &m_snapshot.vertexBuffer,
+        m_context->IASetVertexBuffers(0, 1, m_snapshot.vertexBuffer.GetAddressOf(),
                                       &m_snapshot.vertexStride, &m_snapshot.vertexOffset);
-        m_context->VSSetShader(m_snapshot.vertexShader, NULL, 0);
-        m_context->PSSetShader(m_snapshot.pixelShader, NULL, 0);
-        m_context->VSSetConstantBuffers(0, 1, &m_snapshot.vsConstantBuffer);
-        m_context->PSSetConstantBuffers(0, 1, &m_snapshot.psConstantBuffer);
-        m_context->PSSetShaderResources(0, 1, &m_snapshot.psShaderResource);
-        m_context->PSSetSamplers(0, 1, &m_snapshot.psSampler);
+        m_context->VSSetShader(m_snapshot.vertexShader.Get(), NULL, 0);
+        m_context->PSSetShader(m_snapshot.pixelShader.Get(), NULL, 0);
+        m_context->VSSetConstantBuffers(0, 1, m_snapshot.vsConstantBuffer.GetAddressOf());
+        m_context->PSSetConstantBuffers(0, 1, m_snapshot.psConstantBuffer.GetAddressOf());
+        m_context->PSSetShaderResources(0, 1, m_snapshot.psShaderResource.GetAddressOf());
+        m_context->PSSetSamplers(0, 1, m_snapshot.psSampler.GetAddressOf());
     }
     ReleaseSnapshot();
 }
 
 void EffectRenderer::ReleaseSnapshot()
 {
-    if (m_snapshot.blendState) m_snapshot.blendState->Release();
-    if (m_snapshot.depthStencilState) m_snapshot.depthStencilState->Release();
-    if (m_snapshot.rasterizerState) m_snapshot.rasterizerState->Release();
-    if (m_snapshot.inputLayout) m_snapshot.inputLayout->Release();
-    if (m_snapshot.vertexBuffer) m_snapshot.vertexBuffer->Release();
-    if (m_snapshot.vertexShader) m_snapshot.vertexShader->Release();
-    if (m_snapshot.pixelShader) m_snapshot.pixelShader->Release();
-    if (m_snapshot.vsConstantBuffer) m_snapshot.vsConstantBuffer->Release();
-    if (m_snapshot.psConstantBuffer) m_snapshot.psConstantBuffer->Release();
-    if (m_snapshot.psShaderResource) m_snapshot.psShaderResource->Release();
-    if (m_snapshot.psSampler) m_snapshot.psSampler->Release();
-    ZeroMemory(&m_snapshot, sizeof(m_snapshot));
+    m_snapshot = StateSnapshot();
 }
 
 void EffectRenderer::BeginGroup()
@@ -645,10 +689,10 @@ void EffectRenderer::BeginGroup()
     // off with Z write on, cull none, linear wrap sampler). SetGroupStates
     // overrides blend/depth per group.
     static const FLOAT kDefaultBlendFactor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-    m_context->RSSetState(m_rasterState);
-    m_context->OMSetBlendState(m_blendStates[BLEND_DISABLED], kDefaultBlendFactor, 0xffffffffu);
-    m_context->OMSetDepthStencilState(m_depthStates[DepthStateIndex(false, true)], 0);
-    m_context->PSSetSamplers(0, 1, &m_samplerState);
+    m_context->RSSetState(m_rasterState.Get());
+    m_context->OMSetBlendState(m_blendStates[BLEND_DISABLED].Get(), kDefaultBlendFactor, 0xffffffffu);
+    m_context->OMSetDepthStencilState(m_depthStates[DepthStateIndex(false, true)].Get(), 0);
+    m_context->PSSetSamplers(0, 1, m_samplerState.GetAddressOf());
 }
 
 void EffectRenderer::EndGroup()
@@ -659,40 +703,109 @@ void EffectRenderer::EndGroup()
     RestoreBindings();
 }
 
-GfxTexture* EffectRenderer::CreateTextureFromDat(LPSTR dat)
+bool ParseTextureDat(const BYTE* dat, size_t datBytes, BYTE flags,
+                     TextureDatInfo* out)
+{
+    if (!dat || !out || datBytes < 0x2cu) return false;
+    UINT xx = 0, yy = 0;
+    memcpy(&xx, dat + 4, sizeof(xx));
+    memcpy(&yy, dat + 8, sizeof(yy));
+    if (xx == 0 || yy == 0 || xx > 16384 || yy > 16384) return false;
+
+    out->flags = flags;
+
+    // AltanaView FUN_00405b60: flag 0xA1 selects DXT1/DXT3; anything else
+    // is an A8R8G8B8 palette texture.
+    if (flags == 0xA1) {
+        DWORD formatTag = 0;
+        memcpy(&formatTag, dat + 0x28, sizeof(formatTag));
+        if (formatTag != 'DXT3' && formatTag != 'DXT1') return false;
+        if ((xx & 3) != 0 || (yy & 3) != 0) return false;
+        size_t rowBytes = (size_t)(xx / 4) * (formatTag == 'DXT3' ? 16u : 8u);
+        size_t pixelBytes = rowBytes * (size_t)(yy / 4);
+        if (datBytes < 0x28u + 12u ||
+            pixelBytes > datBytes - (0x28u + 12u)) return false;
+        out->width = xx;
+        out->height = yy;
+        out->formatTag = formatTag;
+        out->pixelData = dat + 0x28 + 12;
+        out->pitch = (UINT)rowBytes;
+        out->bitsPerPixel = 0;
+        out->paletteOffset = 0;
+        out->indexOffset = 0;
+        return true;
+    }
+
+    if (datBytes < 16) return false;
+    short bpp = 0;
+    memcpy(&bpp, dat + 0x0e, sizeof(bpp));
+    if (bpp != 8 && bpp != 4) return false;
+
+    size_t paletteBytes = (1u << bpp) * 4u;
+    size_t paletteOffset = 0x28u + ((flags & 0x20u) ? 4u : 0u);
+    size_t rowBytes = (bpp == 8) ? (size_t)xx : (size_t)(xx >> 1);
+    size_t indexBytes = rowBytes * (size_t)yy;
+    if (datBytes < paletteOffset || paletteBytes > datBytes - paletteOffset)
+        return false;
+    size_t indexOffset = paletteOffset + paletteBytes;
+    if (indexBytes > datBytes - indexOffset) return false;
+
+    out->width = xx;
+    out->height = yy;
+    out->formatTag = 0;
+    out->pixelData = NULL;
+    out->pitch = xx * 4;
+    out->bitsPerPixel = (BYTE)bpp;
+    out->paletteOffset = (DWORD)paletteOffset;
+    out->indexOffset = (DWORD)indexOffset;
+    return true;
+}
+
+GfxTexture* EffectRenderer::CreateTextureFromDat(LPSTR dat, size_t datBytes, BYTE flags)
 {
     if (!m_initialized || !m_device || !dat) return NULL;
-    const BYTE* base = (const BYTE*)dat;
-    UINT xx = *(const UINT*)(base + 4);
-    UINT yy = *(const UINT*)(base + 8);
-    if (xx == 0 || yy == 0 || xx > 16384 || yy > 16384) return NULL;
+    TextureDatInfo info;
+    if (!ParseTextureDat((const BYTE*)dat, datBytes, flags, &info)) return NULL;
 
-    DWORD formatTag = *(const DWORD*)(base + 0x28);
+    const BYTE* base = (const BYTE*)dat;
+    const UINT xx = info.width;
+    const UINT yy = info.height;
+    const DWORD formatTag = info.formatTag;
     DXGI_FORMAT dxgiFormat;
     D3D11_SUBRESOURCE_DATA initData;
     ZeroMemory(&initData, sizeof(initData));
     std::vector<BYTE> palettePixels;
 
     if (formatTag == 'DXT3') {
-        if ((xx & 3) != 0 || (yy & 3) != 0) return NULL;
-        UINT rowBytes = (xx / 4) * 16;
         dxgiFormat = DXGI_FORMAT_BC2_UNORM;
-        initData.pSysMem = base + 0x28 + 12;
-        initData.SysMemPitch = rowBytes;
+        initData.pSysMem = info.pixelData;
+        initData.SysMemPitch = info.pitch;
     } else if (formatTag == 'DXT1') {
-        if ((xx & 3) != 0 || (yy & 3) != 0) return NULL;
-        UINT rowBytes = (xx / 4) * 8;
         dxgiFormat = DXGI_FORMAT_BC1_UNORM;
-        initData.pSysMem = base + 0x28 + 12;
-        initData.SysMemPitch = rowBytes;
+        initData.pSysMem = info.pixelData;
+        initData.SysMemPitch = info.pitch;
     } else {
-        palettePixels.resize((size_t)xx * yy * 4);
+        size_t indexBytes = (size_t)xx * (size_t)yy;
+        palettePixels.resize(indexBytes * 4);
         DWORD* pp = (DWORD*)palettePixels.data();
-        const DWORD* pal = (const DWORD*)(base + 0x28);
-        const BYTE* idx = base + 0x28 + 0x400;
-        for (UINT jy = 0; jy < yy; jy++) {
-            for (UINT jx = 0; jx < xx; jx++) {
-                pp[(yy - jy - 1) * xx + jx] = pal[idx[jy * xx + jx]];
+        const DWORD* pal = (const DWORD*)(base + info.paletteOffset);
+        const BYTE* idx = base + info.indexOffset;
+        if (info.bitsPerPixel == 8) {
+            for (UINT jy = 0; jy < yy; jy++) {
+                for (UINT jx = 0; jx < xx; jx++) {
+                    pp[(yy - jy - 1) * xx + jx] = pal[idx[(size_t)jy * xx + jx]];
+                }
+            }
+        } else {
+            UINT pairs = xx >> 1;
+            for (UINT jy = 0; jy < yy; jy++) {
+                const BYTE* row = idx + (size_t)jy * pairs;
+                for (UINT jx = 0; jx < pairs; jx++) {
+                    BYTE b = row[jx];
+                    DWORD* dst = pp + (size_t)(yy - jy - 1) * xx + jx * 2;
+                    dst[0] = pal[b >> 4];
+                    dst[1] = pal[b & 0x0f];
+                }
             }
         }
         dxgiFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -711,14 +824,13 @@ GfxTexture* EffectRenderer::CreateTextureFromDat(LPSTR dat)
     desc.Usage = D3D11_USAGE_IMMUTABLE;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 
-    ID3D11Texture2D* texture = NULL;
-    HRESULT hr = m_device->CreateTexture2D(&desc, &initData, &texture);
+    ComPtr<ID3D11Texture2D> texture;
+    HRESULT hr = m_device->CreateTexture2D(&desc, &initData, texture.GetAddressOf());
     if (FAILED(hr) || !texture) return NULL;
-    ID3D11ShaderResourceView* srv = NULL;
-    hr = m_device->CreateShaderResourceView(texture, NULL, &srv);
-    texture->Release();
+    ComPtr<ID3D11ShaderResourceView> srv;
+    hr = m_device->CreateShaderResourceView(texture.Get(), NULL, srv.GetAddressOf());
     if (FAILED(hr) || !srv) return NULL;
-    return srv;
+    return srv.Detach();
 }
 
 // -----------------------------------------------------------------------------
@@ -798,42 +910,58 @@ bool GfxDrawPrimitives(GfxVertexLayout layout, GfxTexture* texture,
                                              stride, topology);
 }
 
-GfxTexture* CreateTextureFromDat(LPSTR dat)
+GfxTexture* CreateTextureFromDat(LPSTR dat, size_t datBytes, BYTE flags)
 {
     if (!GfxIsReady() || !dat) return NULL;
-    return g_pEffectRenderer->CreateTextureFromDat(dat);
+    return g_pEffectRenderer->CreateTextureFromDat(dat, datBytes, flags);
 }
 
 // -----------------------------------------------------------------------------
 // Texture cache (replaces the D3D9 implementation that lived in d3d_gfx.cpp)
 // -----------------------------------------------------------------------------
-GfxTexture* CreatTex(LPSTR dat)
+GfxTexture* CreatTex(LPSTR dat, size_t datBytes, BYTE flags)
 {
-    return CreateTextureFromDat(dat);
+    return CreateTextureFromDat(dat, datBytes, flags);
 }
 
-GfxTexture* FindCachedTexture(const void* id16)
+void TextureCache::Clear()
+{
+    m_entries.clear();
+}
+
+GfxTexture* TextureCache::Find(const void* id16) const
 {
     if (!id16) return NULL;
-    for (int i = 0; i < g_texCount; i++) {
-        if (EqualId16NoCase(id16, g_texCache[i].id))
-            return g_texCache[i].pTex;
+    for (size_t i = 0; i < m_entries.size(); i++) {
+        if (EqualId16NoCase(id16, m_entries[i].id))
+            return m_entries[i].tex.Get();
     }
     return NULL;
 }
 
+bool TextureCache::Register(BYTE* payload, size_t payloadBytes)
+{
+    if (!payload || payloadBytes <= 0x11 || m_entries.size() >= MAX_TEXTURES)
+        return false;
+    Entry entry;
+    memcpy(entry.id, payload + 1, 16);
+    entry.tex.Attach(CreatTex((LPSTR)(payload + 0x11), payloadBytes - 0x11,
+                              payload[0]));
+    if (!entry.tex) return false;
+    m_entries.push_back(std::move(entry));
+    return true;
+}
+
+GfxTexture* FindCachedTexture(const void* id16)
+{
+    return g_textureCache.Find(id16);
+}
+
 // register a DAT chunk of type 0x20 into the global texture cache.
 // Parameter is the chunk payload (chunk + 0x10): IMGINFO { BYTE flg; char id[16]; ... }
-BOOL RegisterTextureChunk(BYTE* payload)
+BOOL RegisterTextureChunk(BYTE* payload, size_t payloadBytes)
 {
-    if (!payload || g_texCount >= MAX_TEXTURES) return FALSE;
-    TexCacheEntry& e = g_texCache[g_texCount];
-    memcpy(e.id, payload + 1, 16);
-    e.used = 0;
-    e.pTex = CreatTex((LPSTR)(payload + 0x11));
-    if (!e.pTex) return FALSE;
-    g_texCount++;
-    return TRUE;
+    return g_textureCache.Register(payload, payloadBytes) ? TRUE : FALSE;
 }
 
 // Resolve an ElementA/B/C texture by its 16-byte ID. AltanaView
@@ -848,16 +976,18 @@ GfxTexture* ResolveElementTexture(FFXIFile* sourceFile, const void* id16)
     if (tex) return tex;
 
     BYTE* payload = NULL;
-    if (sourceFile) payload = FindTextureChunkById16(sourceFile, id16);
+    size_t payloadBytes = 0;
+    if (sourceFile)
+        payload = FindTextureChunkById16(sourceFile, id16, &payloadBytes);
     if (!payload && sourceFile != &g_effectFile)
-        payload = FindTextureChunkById16(&g_effectFile, id16);
+        payload = FindTextureChunkById16(&g_effectFile, id16, &payloadBytes);
     if (!payload && g_sharedReady && sourceFile != &g_sharedFile)
-        payload = FindTextureChunkById16(&g_sharedFile, id16);
-    if (!payload) return NULL;
+        payload = FindTextureChunkById16(&g_sharedFile, id16, &payloadBytes);
+    if (!payload || payloadBytes <= 0x11) return NULL;
 
     tex = FindCachedTexture(payload + 1);
     if (tex) return tex;
     if (!GfxIsReady()) return NULL;
-    if (!RegisterTextureChunk(payload)) return NULL;
+    if (!RegisterTextureChunk(payload, payloadBytes)) return NULL;
     return FindCachedTexture(payload + 1);
 }

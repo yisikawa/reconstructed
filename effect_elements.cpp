@@ -72,28 +72,75 @@ void BlendElementCPosition(const float* const base[4], int count,
 
 BOOL EffectElementA::Setup(BYTE* chunk)
 {
-    m_field28 = *(DWORD*)(chunk + 0x10);
-    m_numTex = (int)*(signed char*)(chunk + 0x14);
-    m_numGroups = (int)*(signed char*)(chunk + 0x15);
-    m_vertexCount = (int)*(short*)(chunk + 0x16) * 3;
+    ChunkView view = GetChunkView(chunk, m_sourceFile);
+    if (!view.IsValid() || view.size < 0x18) return FALSE;
 
+    DWORD field28 = 0;
+    signed char numTex = 0, numGroups = 0;
+    short vc = 0;
+    if (!ChunkRead(view, 0x10, &field28) ||
+        !ChunkRead(view, 0x14, &numTex) ||
+        !ChunkRead(view, 0x15, &numGroups) ||
+        !ChunkRead(view, 0x16, &vc)) return FALSE;
+    if (vc < 0 || numTex < 0 || numGroups < 0) return FALSE;
+
+    const int total = (int)numTex + (int)numGroups;
+    if (total <= 0 || total > 0x1000) return FALSE;
+
+    m_field28 = field28;
+    m_numTex = (int)numTex;
+    m_numGroups = (int)numGroups;
+    m_vertexCount = (int)vc * 3;
+
+    // AltanaView FUN_0040b9d0: chunk+0x16 is the total triangle count;
+    // the per-texture/group triangle counts start at chunk+0x18 (total shorts).
+    m_counts.resize((size_t)total);
     int sum = 0;
-    for (int i = 0; i < 4; i++) {
-        if (m_numTex + m_numGroups <= i) break;
-        short c = *(short*)(chunk + 0x16 + i * 2);
+    for (int i = 0; i < total; i++) {
+        short c = 0;
+        if (!ChunkRead(view, (size_t)(0x18 + i * 2), &c) || c < 0) return FALSE;
         sum += c;
-        m_counts[i] = (int)c;
+        m_counts[(size_t)i] = (int)c;
     }
     if (m_vertexCount != sum * 3) {
         LogAppend("%4.4s: data missmatch. l=%d tnum=%d colnum=%d numVer=%d \r\n",
                   (char*)chunk, m_field28, m_numTex, m_numGroups, m_vertexCount);
     }
 
-    int local_c = 0x1e;
-    for (int i = 0; i < m_numTex && i < 8; i++) {
-        if (i == 0) { /* keep local_c start */ }
-        m_textures[i] = ResolveElementTexture(m_sourceFile, chunk + local_c);
+    const int texCount = m_numTex;
+    size_t local_c = 0x18 + (size_t)total * 2;
+    if (texCount > 0) {
+        // AltanaView scans forward 2 bytes at a time until a printable pair
+        // is found (the counts array is followed by zero padding).
+        size_t scan = local_c;
+        bool found = false;
+        while (scan + 2 <= view.size) {
+            BYTE b0 = view.data[scan];
+            BYTE b1 = view.data[scan + 1];
+            if (b0 >= 0x20 && b0 <= 0x7e && b1 >= 0x20 && b1 <= 0x7e) {
+                found = true;
+                break;
+            }
+            scan += 2;
+        }
+        if (!found) return FALSE;
+        local_c = scan;
+    } else {
+        // AltanaView FUN_0040b9d0 when numTex == 0: pad counts to 4-byte units.
+        int pad = (-1 - total) & 3;
+        local_c += (size_t)pad * 2;
+    }
+    if (!ChunkInRange(view, local_c, (size_t)texCount * 0x10u)) return FALSE;
+    m_textures.resize((size_t)texCount);
+    for (int i = 0; i < texCount; i++) {
+        m_textures[(size_t)i] = ResolveElementTexture(m_sourceFile, chunk + local_c);
         local_c += 0x10;
+    }
+
+    size_t totalBytes = (size_t)m_vertexCount * sizeof(D3DTEXVERTEX);
+    if (!ChunkInRange(view, local_c, totalBytes)) {
+        m_vertices = NULL;
+        return FALSE;
     }
     m_vertices = (D3DTEXVERTEX*)(chunk + local_c);
     return TRUE;
@@ -132,7 +179,8 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
                                   &normalMat);
     }
 
-    D3DTEXVERTEX* temp = new D3DTEXVERTEX[count + 0x32];
+    m_scratch.resize((size_t)count + 0x32);
+    D3DTEXVERTEX* temp = m_scratch.data();
     CopyMemory(temp, m_vertices, count * sizeof(D3DTEXVERTEX));
 
     for (int i = 0; i < count; i++) {
@@ -159,10 +207,12 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     int v = 0;
     int drawnGroups = 0;
     if (m_numTex > 0) {
-        for (int i = 0; i < m_numTex && i < 8; i++) {
-            int cnt = m_counts[i];
+        int texEntries = (int)m_textures.size();
+        if (texEntries > (int)m_counts.size()) texEntries = (int)m_counts.size();
+        for (int i = 0; i < texEntries; i++) {
+            int cnt = m_counts[(size_t)i];
             GfxDrawPrimitives(GFX_LAYOUT_TEXVERTEX,
-                              overrideTex ? overrideTex : m_textures[i],
+                              overrideTex ? overrideTex : m_textures[(size_t)i],
                               temp + v * 3, (UINT)(cnt * 3), 36,
                               D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             v += cnt;
@@ -171,25 +221,44 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     }
     for (int k = 0; k < m_numGroups; k++) {
         int ci = drawnGroups + k;
-        if (ci >= 4) break;
-        int cnt = m_counts[ci];
+        if (ci >= (int)m_counts.size()) break;
+        int cnt = m_counts[(size_t)ci];
         GfxDrawPrimitives(GFX_LAYOUT_TEXVERTEX, overrideTex,
                           temp + v * 3, (UINT)(cnt * 3), 36,
                           D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         v += cnt;
     }
-    delete[] temp;
     return TRUE;
 }
 
 BOOL EffectElementB::Setup(BYTE* chunk)
 {
+    if (!chunk) return FALSE;
+    ChunkView view = GetChunkView(chunk, m_sourceFile);
+    if (!view.IsValid() || view.size < 0x28) return FALSE;
+
+    WORD w28 = 0, numLod = 0, w2c = 0, w2e = 0;
+    if (!ChunkRead(view, 0x10, &w28) || !ChunkRead(view, 0x12, &numLod) ||
+        !ChunkRead(view, 0x14, &w2c) || !ChunkRead(view, 0x16, &w2e))
+        return FALSE;
+
+    size_t off = 0x28;
+    for (int i = 0; i < (int)numLod; i++) {
+        short c = 0;
+        if (!ChunkRead(view, off + 2, &c)) return FALSE;
+        if (c < 0) break;
+        size_t blockBytes = 4u + (size_t)c * 0x90u;
+        if (!ChunkInRange(view, off, blockBytes)) return FALSE;
+        off += blockBytes;
+    }
+
     m_chunk = chunk;
-    m_w28    = *(WORD*)(chunk + 0x10);
-    m_numLod = *(WORD*)(chunk + 0x12);
-    m_w2c    = *(WORD*)(chunk + 0x14);
-    m_w2e    = *(WORD*)(chunk + 0x16);
-    m_pTex   = ResolveElementTexture(m_sourceFile, chunk + 0x18);
+    m_chunkSize = (int)view.size;
+    m_w28 = w28;
+    m_numLod = numLod;
+    m_w2c = w2c;
+    m_w2e = w2e;
+    m_pTex = ResolveElementTexture(m_sourceFile, chunk + 0x18);
     return TRUE;
 }
 
@@ -202,13 +271,14 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     (void)particleWeights;
     (void)texColor; (void)texParam;
     if (overrideTex != NULL) return TRUE; // B has no second pass
-    if (!GfxIsReady() || !m_chunk) return FALSE;
+    if (!GfxIsReady() || !m_chunk || m_chunkSize < 0x28) return FALSE;
 
     D3DXMATRIX wmat;
     if (world) memcpy(&wmat, world, sizeof(wmat));
     else D3DXMatrixIdentity(&wmat);
 
     BYTE* block = m_chunk + 0x28;
+    const BYTE* chunkEnd = m_chunk + m_chunkSize;
     int lodCount = (int)m_numLod;
     int sel = 0;
     if (lodCount > 0) {
@@ -216,16 +286,22 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
         if (sel < 0) sel = 0;
         if (sel >= lodCount) sel = lodCount - 1;
         for (int i = 0; i < sel; i++) {
+            if (block + 4 > chunkEnd) return TRUE;
             int c = (int)*(short*)(block + 2);
             if (c < 0) return TRUE;
-            block += 4 + c * 0x90;
+            size_t step = 4u + (size_t)c * 0x90u;
+            if (step > (size_t)(chunkEnd - block)) return TRUE;
+            block += step;
         }
+        if (block + 4 > chunkEnd) return TRUE;
         int count = (int)*(short*)(block + 2);
         if (count <= 0) return TRUE;
+        size_t rawBytes = (size_t)count * 0x90u;
+        if (rawBytes > (size_t)(chunkEnd - (block + 4))) return TRUE;
         int numVerts = count * 6;
-        BYTE* raw = new BYTE[count * 0x90];
-        CopyMemory(raw, block + 4, count * 0x90);
-        SimpleVertex* v = (SimpleVertex*)raw;
+        m_scratch.resize((size_t)numVerts);
+        SimpleVertex* v = m_scratch.data();
+        CopyMemory(v, block + 4, rawBytes);
         for (int i = 0; i < numVerts; i++) {
             float p[3];
             TransformElementPosition(&wmat, v[i].x, v[i].y, v[i].z, p);
@@ -234,9 +310,8 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
             v[i].u += uvOffU;
             v[i].v += uvOffV;
         }
-        GfxDrawPrimitives(GFX_LAYOUT_SIMPLE, m_pTex, raw, (UINT)(count * 6), 24,
+        GfxDrawPrimitives(GFX_LAYOUT_SIMPLE, m_pTex, v, (UINT)(count * 6), 24,
                           D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        delete[] raw;
     }
     return TRUE;
 }
@@ -244,27 +319,50 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
 BOOL EffectElementC::Setup(BYTE* chunk)
 {
     if (!chunk) return FALSE;
+    ChunkView view = GetChunkView(chunk, m_sourceFile);
+    if (!view.IsValid() || view.size < 0x30) return FALSE;
+
+    WORD w28 = 0, w2c = 0, w2e = 0, triCount = 0;
+    if (!ChunkRead(view, 0x10, &w28) || !ChunkRead(view, 0x14, &w2c) ||
+        !ChunkRead(view, 0x16, &w2e) || !ChunkRead(view, 0x1a, &triCount))
+        return FALSE;
+    int weightCount = (int)chunk[0x12];
+    if (weightCount < 1 || weightCount > 4) return FALSE;
+    if (w2c != w2e) return FALSE;
+
+    size_t stride = ((size_t)w2e + 3u * (size_t)w2c) * 4u;
+    size_t needed = 0x30u;
+    if (stride > (SIZE_MAX - needed) / (size_t)weightCount) return FALSE;
+    needed += (size_t)weightCount * stride;
+    size_t colorsBytes = (size_t)triCount * 3u * 4u;
+    size_t uvsBytes = (size_t)triCount * 6u * 4u;
+    size_t indicesBytes = (size_t)triCount * 3u * 2u;
+    if (colorsBytes > SIZE_MAX - needed) return FALSE;
+    needed += colorsBytes;
+    if (uvsBytes > SIZE_MAX - needed) return FALSE;
+    needed += uvsBytes;
+    if (indicesBytes > SIZE_MAX - needed) return FALSE;
+    needed += indicesBytes;
+    if (needed > view.size) return FALSE;
+
     m_chunk = chunk;
-    m_chunkSize = (int)(((*(DWORD*)(chunk + 4) >> 7) & 0x7ffff) * 16);
-    m_w28 = *(WORD*)(chunk + 0x10);
-    m_weightCount = (int)chunk[0x12];
-    if (m_weightCount < 1 || m_weightCount > 4) return FALSE;
-    m_w2c = *(WORD*)(chunk + 0x14);
-    m_w2e = *(WORD*)(chunk + 0x16);
-    if (m_w2c != m_w2e) return FALSE;
-    m_triCount = *(WORD*)(chunk + 0x1a);
+    m_chunkSize = (int)view.size;
+    m_w28 = w28;
+    m_weightCount = weightCount;
+    m_w2c = w2c;
+    m_w2e = w2e;
+    m_triCount = triCount;
     m_pTex = ResolveElementTexture(m_sourceFile, chunk + 0x20);
 
-    size_t stride = ((size_t)m_w2e + 3u * (size_t)m_w2c) * 4u;
     const BYTE* p = chunk + 0x30;
     for (int k = 0; k < 4; k++) m_posBase[k] = NULL;
     for (int k = 0; k < m_weightCount; k++)
         m_posBase[k] = (const float*)(p + (size_t)k * stride);
     p += (size_t)m_weightCount * stride;
     m_colors = (DWORD*)p;
-    p += (size_t)m_triCount * 3u * 4u;
+    p += colorsBytes;
     m_uvs = (float*)p;
-    p += (size_t)m_triCount * 6u * 4u;
+    p += uvsBytes;
     m_indices = (WORD*)p;
     return TRUE;
 }
@@ -293,7 +391,8 @@ BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
 
     const float* bases[4] = { m_posBase[0], m_posBase[1], m_posBase[2], m_posBase[3] };
     int numVerts = (int)m_triCount * 3;
-    SimpleVertex* buf = new SimpleVertex[numVerts];
+    m_scratch.resize((size_t)numVerts);
+    SimpleVertex* buf = m_scratch.data();
     ZeroMemory(buf, sizeof(SimpleVertex) * numVerts);
 
     for (int i = 0; i < numVerts; i++) {
@@ -311,7 +410,6 @@ BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
 
     GfxDrawPrimitives(GFX_LAYOUT_SIMPLE, m_pTex, buf, (UINT)(m_triCount * 3), 24,
                       D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    delete[] buf;
     return TRUE;
 }
 
@@ -457,7 +555,8 @@ BOOL EffectElementRing::DrawWithParams(const D3DMATRIX* world, float t, DWORD co
     DWORD particleColor = (a << 24) | (colorMul & 0x00ffffffu);
 
     int count = m_sides * 4 + 6;
-    RingVertex* verts = new RingVertex[count];
+    m_scratch.resize((size_t)count);
+    RingVertex* verts = m_scratch.data();
     int n = BuildRingVertices(m_sides, m_radius, m_ringColor, world, particleColor, verts, count);
     if (n >= 3) {
         // Vertices are already transformed by the particle matrix; AltanaView
@@ -466,6 +565,5 @@ BOOL EffectElementRing::DrawWithParams(const D3DMATRIX* world, float t, DWORD co
         GfxDrawPrimitives(GFX_LAYOUT_COLOR, NULL, verts, (UINT)n, 16,
                           D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     }
-    delete[] verts;
     return TRUE;
 }

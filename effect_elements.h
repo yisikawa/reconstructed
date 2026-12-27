@@ -56,8 +56,6 @@ public:
     EffectElementA() : m_field28(0), m_vertexCount(0), m_numTex(0), m_numGroups(0),
                        m_vertices(NULL)
     {
-        m_counts[0] = m_counts[1] = m_counts[2] = m_counts[3] = 0;
-        for (int i = 0; i < 8; i++) m_textures[i] = NULL;
     }
     virtual BOOL Setup(BYTE* chunk);
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
@@ -71,16 +69,17 @@ public:
     int   m_vertexCount;   // +0x2c
     int   m_numTex;        // +0x30
     int   m_numGroups;     // +0x34
-    int   m_counts[4];     // +0x38
+    std::vector<int> m_counts;           // per-texture / per-group triangle counts
     D3DTEXVERTEX* m_vertices; // +0x48
-    GfxTexture* m_textures[8]; // +0x18
+    std::vector<GfxTexture*> m_textures; // per-texture SRVs (non-owning)
+    std::vector<D3DTEXVERTEX> m_scratch; // reusable draw scratch
 };
 
 // ---- class B: LOD mesh ------------------------------------
 class EffectElementB : public EffectElement
 {
 public:
-    EffectElementB() : m_chunk(NULL), m_w28(0), m_numLod(0), m_w2c(0), m_w2e(0), m_pTex(NULL) {}
+    EffectElementB() : m_chunk(NULL), m_chunkSize(0), m_w28(0), m_numLod(0), m_w2c(0), m_w2e(0), m_pTex(NULL) {}
     virtual BOOL Setup(BYTE* chunk);
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
@@ -89,11 +88,13 @@ public:
                                 const float* particleWeights);
 
     BYTE* m_chunk;     // +0x4c
+    int   m_chunkSize; // validated chunk extent in bytes
     WORD  m_w28;       // +0x28
     WORD  m_numLod;    // +0x2a
     WORD  m_w2c;       // +0x2c
     WORD  m_w2e;       // +0x2e
     GfxTexture* m_pTex; // +0x18
+    std::vector<SimpleVertex> m_scratch; // reusable draw scratch
 };
 
 // ---- class C: interpolated triangle list ------------------
@@ -126,6 +127,7 @@ public:
     WORD   m_triCount;
     const float* m_posBase[4];
     GfxTexture* m_pTex;
+    std::vector<SimpleVertex> m_scratch; // reusable draw scratch
 };
 
 // ElementC weighted-position helpers (AltanaView FUN_0040ca50).
@@ -195,4 +197,5 @@ public:
     int   m_sides;        // ring+0x08 (default 8)
     float m_radius[3];    // ring+0x0c, +0x10, +0x14
     DWORD m_ringColor[3]; // ring+0x18, +0x1c, +0x20 (ARGB)
+    std::vector<RingVertex> m_scratch; // reusable draw scratch
 };

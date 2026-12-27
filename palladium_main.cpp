@@ -18,6 +18,9 @@
 
 #include "palladium.h"
 #include "dx11_gfx.h"
+#ifdef _DEBUG
+#include <crtdbg.h>
+#endif
 
 HWND g_hwndMain = NULL;
 int  g_effectIndex = 0;
@@ -34,18 +37,8 @@ char g_effectTitleName[68];
 // load effect at row g_effectIndex, update window title
 int LoadEffect(void)
 {
-    if (g_pEffect) {
-        FreeEffect(g_pEffect);
-        delete g_pEffect;
-        g_pEffect = NULL;
-    }
-    for (int i = 0; i < g_texCount; i++) {
-        if (g_texCache[i].pTex) {
-            g_texCache[i].pTex->Release();
-            g_texCache[i].pTex = NULL;
-        }
-    }
-    g_texCount = 0;
+    g_pEffect.reset();
+    g_textureCache.Clear();
     g_debugLog[0] = '\0';
 
     if (g_effectIndex < 0 || g_effectIndex >= g_effectNameCount) {
@@ -61,35 +54,33 @@ int LoadEffect(void)
     if (!name || name[0] == '\0') name = entry->name;
 
     bool loaded = g_effectFile.LoadDirect(entry->path);
-    if (loaded && g_effectFile.pdat && g_effectFile.dwSize) {
+    if (loaded && g_effectFile.pdat && g_effectFile.dwSize >= 16) {
         EnumerateSchedules(&g_effectFile);
         ChooseDefaultSchedule();
         RefreshScheduleCombo();
         BYTE* pdat = g_effectFile.pdat;
-        DWORD rootFlags = *(DWORD*)(pdat + 4);
+        DWORD rootFlags = 0;
+        memcpy(&rootFlags, pdat + 4, sizeof(rootFlags));
         DWORD rootNext = (rootFlags >> 7) & 0x7ffff;
-        if (rootNext != 0 && rootNext * 16 <= g_effectFile.dwSize && (rootFlags & 0x7f) == 1) {
-            // register all type 0x20 image chunks
-            BYTE* p = pdat;
-            while (true) {
-                DWORD flags = *(DWORD*)(p + 4);
-                if ((flags & 0x7f) == 0x20) {
-                    RegisterTextureChunk(p + 0x10);
+        if (rootNext != 0 && (size_t)rootNext * 16u <= (size_t)g_effectFile.dwSize &&
+            (rootFlags & 0x7f) == 1) {
+            // register all type 0x20 image chunks (bounds-checked chain walk)
+            size_t chunkOff = 0;
+            while (chunkOff + 16 <= (size_t)g_effectFile.dwSize) {
+                ChunkView view = GetChunkView(pdat + chunkOff, &g_effectFile);
+                if (!view.IsValid()) break;
+                if (ChunkIsType(view, 0x20) && view.size > 0x10) {
+                    RegisterTextureChunk((BYTE*)(view.data + 0x10), view.size - 0x10);
                 }
-                DWORD nxt = (flags >> 7) & 0x7ffff;
-                if (nxt == 0) break;
-                BYTE* p2 = p + nxt * 16;
-                if (p2 >= pdat + g_effectFile.dwSize) break;
-                p = p2;
+                chunkOff += view.size;
             }
 
-            g_pEffect = new Effect();
-            ZeroMemory(g_pEffect, sizeof(Effect));
+            g_pEffect.reset(new Effect());
             // Load the schedule selected in the palette (main / mai0 / sub0 / tgt0 ...).
             DWORD scheduleId = MAKEFOURCC('m', 'a', 'i', 'n');
             if (g_selectedSchedule[0] != '\0')
                 memcpy(&scheduleId, g_selectedSchedule, 4);
-            if (FindMainChunk(g_pEffect, &g_effectFile, scheduleId)) {
+            if (FindMainChunk(g_pEffect.get(), &g_effectFile, scheduleId)) {
                 lstrcpynA(g_effectTitleName, name, sizeof(g_effectTitleName));
                 char title[512];
                 int dirLen = lstrlenA(g_ffxiDir);
@@ -100,9 +91,7 @@ int LoadEffect(void)
                 SyncPanelToCurrentEffect();
                 return 1;
             }
-            FreeEffect(g_pEffect);
-            delete g_pEffect;
-            g_pEffect = NULL;
+            g_pEffect.reset();
 
             char title[512];
             int dirLen = lstrlenA(g_ffxiDir);
@@ -191,6 +180,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 {
     (void)hPrevInstance;
     (void)lpCmdLine;
+
+#ifdef _DEBUG
+    _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
+#endif
 
     InitFFXIDataFolder();
     InitSharedFile();
@@ -328,8 +321,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 Sleep(2);
             } else {
                 if (g_pEffect) {
-                    UpdateEffectFrame(g_pEffect);
-                    UpdateEffectFrame(g_pEffect);
+                    UpdateEffectFrame(g_pEffect.get());
+                    UpdateEffectFrame(g_pEffect.get());
                 }
                 RenderFrame();
                 dwTime += 0x21; // 33 ms (~30 fps)
@@ -342,18 +335,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     }
 
     // ---- cleanup ----
-    if (g_pEffect) {
-        FreeEffect(g_pEffect);
-        delete g_pEffect;
-        g_pEffect = NULL;
-    }
-    for (int i = 0; i < g_texCount; i++) {
-        if (g_texCache[i].pTex) {
-            g_texCache[i].pTex->Release();
-            g_texCache[i].pTex = NULL;
-        }
-    }
-    g_texCount = 0;
+    g_pEffect.reset();
+    g_textureCache.Clear();
     DeleteObject(hFont);
     if (g_hFontPanel) {
         DeleteObject(g_hFontPanel);

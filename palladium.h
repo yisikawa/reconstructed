@@ -6,6 +6,10 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include <memory>
+#include <new>
+#include <vector>
+#include <wrl/client.h>
 #include <mmsystem.h>
 #include <mmreg.h>
 #include <xaudio2.h>
@@ -13,6 +17,7 @@
 #include <dxgi.h>
 #include <d3dcompiler.h>
 #include "dx11_math.h"
+#include "chunk_view.h"
 
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "xaudio2.lib")
@@ -74,44 +79,65 @@ enum GfxVertexLayout
 };
 
 // -----------------------------------------------------------------------------
-// Texture cache
+// Texture cache (owns the shader resource views; Clear() releases them)
 // -----------------------------------------------------------------------------
-struct TexCacheEntry
+#define MAX_TEXTURES 4096
+
+class TextureCache
 {
-    char id[16];
-    BYTE used;
-    GfxTexture* pTex;
+public:
+    TextureCache() {}
+    ~TextureCache() { Clear(); }
+
+    TextureCache(const TextureCache&) = delete;
+    TextureCache& operator=(const TextureCache&) = delete;
+
+    void Clear();
+    int Count() const { return (int)m_entries.size(); }
+    GfxTexture* Find(const void* id16) const;
+    bool Register(BYTE* payload, size_t payloadBytes);
+
+private:
+    struct Entry
+    {
+        char id[16];
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> tex;
+    };
+    std::vector<Entry> m_entries;
 };
 
-#define MAX_TEXTURES 4096
+extern TextureCache g_textureCache;
 
 // -----------------------------------------------------------------------------
 // FFXIFile
 // -----------------------------------------------------------------------------
 struct FFXIFile
 {
-    BYTE* pData;                // +0x00 iteration cursor
-    char  filename[256];        // +0x04
-    SYSTEMTIME filetime;        // +0x104
-    BYTE* pdat;                 // +0x114
-    DWORD dwSize;               // +0x118
+    char  filename[256];        // loaded DAT path
+    SYSTEMTIME filetime;
+    BYTE* pdat;                 // non-owning view of the loaded buffer
+    DWORD dwSize;
 
     FFXIFile()
-        : pData(NULL), pdat(NULL), dwSize(0)
+        : pdat(NULL), dwSize(0)
     {
         filename[0] = '\0';
         ZeroMemory(&filetime, sizeof(filetime));
     }
-    ~FFXIFile()
-    {
-        if (pdat) { delete[] pdat; pdat = NULL; }
-        dwSize = 0;
-        pData = NULL;
-    }
+    ~FFXIFile() { Release(); }
 
+    FFXIFile(const FFXIFile&) = delete;
+    FFXIFile& operator=(const FFXIFile&) = delete;
+    FFXIFile(FFXIFile&& other) noexcept;
+    FFXIFile& operator=(FFXIFile&& other) noexcept;
+
+    void Release();
     bool LoadFile();
     bool LoadDirect(const char* relPath);
     DATHEAD* FindChunk(DWORD id, int type);
+
+private:
+    std::unique_ptr<BYTE[]> m_ownedData;
 };
 
 // -----------------------------------------------------------------------------
@@ -131,8 +157,13 @@ struct SoundElement
     int         field0c;    // +0x0c
     FFXIFile*   file;       // +0x10
     DWORD       soundNo;    // +0x14 (chunk+0x18)
-    WaveBuffer* wave;       // +0x18
+    std::unique_ptr<WaveBuffer> wave; // +0x18
     int         started;    // +0x1c
+
+    SoundElement();
+    ~SoundElement();
+    SoundElement(const SoundElement&) = delete;
+    SoundElement& operator=(const SoundElement&) = delete;
 };
 
 #define MAX_GROUP_PARTICLES 1024
@@ -184,12 +215,134 @@ struct RuntimeContext
     int contextCount;
 };
 
+union ChanWord { DWORD u; float f; const void* p; };
+#define PARTICLE_BASE_BYTES 0x108
+
+// Contiguous per-group particle storage (record stride >= PARTICLE_BASE_BYTES).
+// Allocation is lazy: the storage starts empty and grows on the first spawn
+// (initial 16 slots, doubling up to MAX_GROUP_PARTICLES).
+class ParticleBuffer
+{
+public:
+    ParticleBuffer() : m_stride(0), m_count(0) {}
+    ParticleBuffer(const ParticleBuffer&) = delete;
+    ParticleBuffer& operator=(const ParticleBuffer&) = delete;
+
+    void Reset(int stride)
+    {
+        m_stride = (stride >= PARTICLE_BASE_BYTES) ? stride : 0;
+        m_count = 0;
+        std::vector<BYTE>().swap(m_data);
+    }
+    void Release()
+    {
+        m_stride = 0;
+        m_count = 0;
+        std::vector<BYTE>().swap(m_data);
+    }
+    void Clear() { m_count = 0; }
+
+    int  Stride() const { return m_stride; }
+    int  Capacity() const
+    {
+        return (m_stride > 0) ? (int)(m_data.size() / (size_t)m_stride) : 0;
+    }
+    int  Count() const { return m_count; }
+    int  AllocatedBytes() const { return (int)m_data.size(); }
+    BYTE* Data() { return m_data.empty() ? NULL : &m_data[0]; }
+    const BYTE* Data() const { return m_data.empty() ? NULL : &m_data[0]; }
+
+    BYTE* At(int index)
+    {
+        if (index < 0 || index >= m_count || m_stride <= 0) return NULL;
+        return &m_data[(size_t)index * (size_t)m_stride];
+    }
+    const BYTE* At(int index) const
+    {
+        if (index < 0 || index >= m_count || m_stride <= 0) return NULL;
+        return &m_data[(size_t)index * (size_t)m_stride];
+    }
+    void SetCount(int count)
+    {
+        if (count < 0) count = 0;
+        if (count > Capacity()) count = Capacity();
+        m_count = count;
+    }
+    bool EnsureLayout(int stride)
+    {
+        if (stride < PARTICLE_BASE_BYTES) return false;
+        if (m_stride == stride) return true;
+        if (m_stride == 0 && m_data.empty() && m_count == 0) {
+            m_stride = stride;
+            return true;
+        }
+        return false;
+    }
+    bool Reserve(int capacity)
+    {
+        if (m_stride < PARTICLE_BASE_BYTES) return capacity <= 0;
+        if (capacity > MAX_GROUP_PARTICLES) capacity = MAX_GROUP_PARTICLES;
+        if (capacity <= Capacity()) return true;
+        m_data.resize((size_t)capacity * (size_t)m_stride, 0);
+        return true;
+    }
+    BYTE* AppendSlot()
+    {
+        if (m_stride < PARTICLE_BASE_BYTES) return NULL;
+        if (m_count >= Capacity()) {
+            if (Capacity() >= MAX_GROUP_PARTICLES) return NULL;
+            int newCap = Capacity() > 0 ? Capacity() * 2 : 16;
+            if (newCap > MAX_GROUP_PARTICLES) newCap = MAX_GROUP_PARTICLES;
+            if (!Reserve(newCap)) return NULL;
+        }
+        BYTE* p = &m_data[(size_t)m_count * (size_t)m_stride];
+        ZeroMemory(p, (size_t)m_stride);
+        m_count++;
+        return p;
+    }
+    void Compact(const unsigned char* keep)
+    {
+        int old = m_count;
+        int write = 0;
+        for (int i = 0; i < old; i++) {
+            if (keep && !keep[i]) continue;
+            if (write != i) {
+                memmove(&m_data[(size_t)write * (size_t)m_stride],
+                        &m_data[(size_t)i * (size_t)m_stride],
+                        (size_t)m_stride);
+            }
+            write++;
+        }
+        for (int i = write; i < old; i++)
+            ZeroMemory(&m_data[(size_t)i * (size_t)m_stride], (size_t)m_stride);
+        m_count = write;
+    }
+    static bool ChannelOk(int stride, int ch, int dwords)
+    {
+        if (ch < 0 || dwords < 0) return false;
+        long long bytes = (long long)PARTICLE_BASE_BYTES +
+                          (long long)(ch + dwords) * 4;
+        return bytes <= stride;
+    }
+    ChanWord* ExtAt(int index, int ch, int dwords = 1)
+    {
+        if (!ChannelOk(m_stride, ch, dwords)) return NULL;
+        BYTE* p = At(index);
+        if (!p) return NULL;
+        return (ChanWord*)(p + PARTICLE_BASE_BYTES) + ch;
+    }
+
+private:
+    std::vector<BYTE> m_data;
+    int m_stride;
+    int m_count;
+};
+
 // Depth-sorted particle pointers built once before a group is drawn.
 struct RenderList
 {
-    BYTE** particles;
-    int count;
-    int capacity;
+    std::vector<BYTE*> particles;
+    int Count() const { return (int)particles.size(); }
 };
 
 #pragma pack(push, 1)
@@ -204,87 +357,92 @@ struct GroupTransformEntry
 struct EffectGroup
 {
     // Source chunk (read-only, inside DAT) and owned copy of chunk+0x90..end
-    BYTE*  chunk;
-    BYTE*  payloadCopy;
-    DWORD  payloadSize;
-    BYTE*  list[4];                 // list1..list4 (inside payloadCopy)
-    FFXIFile* file;
-    DWORD  id;
-    int    depth;
+    BYTE*  chunk = NULL;
+    BYTE*  payloadCopy = NULL;
+    DWORD  payloadSize = 0;
+    BYTE*  list[4] = { NULL, NULL, NULL, NULL }; // list1..list4 (inside payloadCopy)
+    FFXIFile* file = NULL;
+    DWORD  id = 0;
+    int    depth = 0;
     // Group header
-    float  durationSec, spawnPeriodSec;
-    int    spawnCount;
-    bool   flag79;
+    float  durationSec = 0.0f;
+    float  spawnPeriodSec = 0.0f;
+    int    spawnCount = 0;
+    bool   flag79 = false;
     // Particle layout (list2 type 1)
-    int    extraBytes, particleStride;
-    float  lifetimeSec;
+    int    extraBytes = 0;
+    int    particleStride = 0;
+    float  lifetimeSec = 0.0f;
     // Resolved references
-    EffectElement* element;
-    void*  pointTable;              // type 0x3E (0x4F)
-    GfxTexture* overrideTex;        // type 0x20 (0x55)
-    BYTE*  childChunk[MAX_EFFECT_CHILDREN];
+    EffectElement* element = NULL;
+    void*  pointTable = NULL;       // type 0x3E (0x4F)
+    GfxTexture* overrideTex = NULL; // type 0x20 (0x55)
+    std::vector<BYTE*> childChunk;  // referenced child chunks (dedupe)
     // Runtime state
-    DWORD  groupFlags, blendFlags;
-    float  anchor[3];
-    float  groundValue;
-    float  transform[16];
-    float  frameAccum;
-    float  spawnTimerSec;          // AltanaView group+0x50
-    float  spawnNextSec;           // AltanaView group+0x58
-    int    spawnCounter;
-    bool   dying;
-    bool   noAutoEnd;               // AltanaView group+0x5c (never auto-ends)
-    bool   persistParticles;        // AltanaView group+0x5e (list4 0x05)
-    bool   transformFromParent;     // AltanaView group+0x5d (skip 0x11 init)
-    // Particles (contiguous buffer)
-    BYTE*  particles;
-    int    particleBytes;
-    int    particleCap;
-    int    particleCount;
-    int    spawnBatchCount;
-    // Child groups (owned)
-    EffectGroup* children[MAX_EFFECT_CHILDREN];
-    int    childCount;
+    DWORD  groupFlags = 0;
+    DWORD  blendFlags = 0;
+    float  anchor[3] = {};
+    float  groundValue = 0.0f;
+    float  transform[16] = {};
+    float  frameAccum = 0.0f;
+    float  spawnTimerSec = 0.0f;    // AltanaView group+0x50
+    float  spawnNextSec = 0.0f;     // AltanaView group+0x58
+    int    spawnCounter = 0;
+    bool   dying = false;
+    bool   noAutoEnd = false;       // AltanaView group+0x5c (never auto-ends)
+    bool   persistParticles = false; // AltanaView group+0x5e (list4 0x05)
+    bool   transformFromParent = false; // AltanaView group+0x5d (skip 0x11 init)
+    // Particles (contiguous buffer, lazy allocation)
+    ParticleBuffer particles;
+    int    spawnBatchCount = 0;
+    // Child groups (owned by FreeGroupData)
+    std::vector<EffectGroup*> children;
     // Parent-particle fixed state block (DWORDs 0..0x41 = 0x108 bytes) copied
     // by list2 0x44 / 0x3C and list3 0x25 (AltanaView stores this at group+0xa0).
-    BYTE   particleState[0x108];
-    bool   hasParticleState;
+    BYTE   particleState[0x108] = {};
+    bool   hasParticleState = false;
     // AltanaView loader context (timeline Effect) / follow target state.
-    Effect* runContext;
-    DWORD  headerFlags;             // group chunk +0x10
-    void*  followTarget;            // NULL in Palladium (no follow object)
-    float  followPosOffset[3];
-    float  followRotAdd[3];
-    float  followScaleMul[3];
+    Effect* runContext = NULL;
+    DWORD  headerFlags = 0;         // group chunk +0x10
+    void*  followTarget = NULL;     // NULL in Palladium (no follow object)
+    float  followPosOffset[3] = {};
+    float  followRotAdd[3] = {};
+    float  followScaleMul[3] = {};
 };
 
-inline BYTE* ParticleAt(EffectGroup* g, int i) { return g->particles + i * g->particleStride; }
+inline BYTE* ParticleAt(EffectGroup* g, int i)
+{
+    return g ? g->particles.At(i) : NULL;
+}
 
 struct Effect
 {
-    BYTE*        mainChunk;     // +0x000
-    BYTE*        table04;       // +0x004 (main + [main+0x20])
-    BYTE*        timeline;      // +0x008 (main + [main+0x24])
-    BYTE*        table0c;       // +0x00c (main + [main+0x28])
-    int          eventTime;     // +0x010
-    int          mainValue;     // +0x014 (main + [main+0x2c])
-    FFXIFile*    file;          // +0x018
-    EffectGroup* groups[MAX_EFFECT_CHILDREN]; // +0x01c
-    int          groupCount;    // +0x41c
-    Effect*      subEffects[MAX_EFFECT_CHILDREN]; // +0x420
-    int          subCount;      // +0x820
-    SoundElement* sounds[MAX_EFFECT_CHILDREN]; // +0x824
-    int          soundCount;    // +0xc24
-    int          frame;         // +0xc28
-    RuntimeContext* worldContext;
-    FileContext*    fileContext;
-    Effect*         parentTimeline;
-    float           startTimeSec;
-    bool            targetScheduleEnabled;
-    float           remainingTime;
-    bool            done;
-    AltanaTransformRoot* transformRoot;
+    BYTE*        mainChunk = NULL;  // +0x000
+    BYTE*        table04 = NULL;    // +0x004 (main + [main+0x20])
+    BYTE*        timeline = NULL;   // +0x008 (main + [main+0x24])
+    BYTE*        table0c = NULL;    // +0x00c (main + [main+0x28])
+    int          eventTime = 0;     // +0x010
+    int          mainValue = 0;     // +0x014 (main + [main+0x2c])
+    FFXIFile*    file = NULL;       // +0x018
+    std::vector<EffectGroup*> groups;     // owned by FreeEffect
+    std::vector<Effect*>      subEffects; // owned by FreeEffect
+    std::vector<SoundElement*> sounds;    // owned by FreeEffect
+    int          frame = 0;         // +0xc28
+    RuntimeContext* worldContext = NULL;
+    FileContext*    fileContext = NULL;
+    Effect*         parentTimeline = NULL;
+    float           startTimeSec = 0.0f;
+    bool            targetScheduleEnabled = false;
+    float           remainingTime = 0.0f;
+    bool            done = false;
+    AltanaTransformRoot* transformRoot = NULL;
 };
+
+struct EffectDeleter
+{
+    void operator()(Effect* e) const;
+};
+typedef std::unique_ptr<Effect, EffectDeleter> EffectPtr;
 
 // Effect names loaded from effect_renew.txt
 struct EffectNameEntry
@@ -312,9 +470,6 @@ struct EffectCategory
 // -----------------------------------------------------------------------------
 // Channel effect engine helpers (record / particle layout)
 // -----------------------------------------------------------------------------
-union ChanWord { DWORD u; float f; const void* p; };
-
-#define PARTICLE_BASE_BYTES 0x108
 #define P_DW_MATRIX   0x10
 #define P_DW_POS      0x20
 #define P_DW_ROT      0x23
@@ -357,13 +512,12 @@ extern BOOL                    g_bDSOK;
 extern int                 g_effectIndex;
 extern char                g_debugLog[4096];
 
-extern TexCacheEntry       g_texCache[MAX_TEXTURES];
-extern int                 g_texCount;
+extern TextureCache        g_textureCache;
 
 extern FFXIFile            g_effectFile;
 extern FFXIFile            g_sharedFile;
 extern bool                g_sharedReady;
-extern Effect*             g_pEffect;
+extern EffectPtr           g_pEffect;
 
 extern EffectCategory      g_categories[MAX_EFFECT_CATEGORIES];
 extern int                 g_categoryCount;
@@ -395,13 +549,31 @@ float InterpKeyframe(const float* key, float t);
 void InitFFXIDataFolder(void);
 void InitSharedFile(void);
 DATHEAD* FindChunkFallback(FFXIFile* primary, DWORD id, int type, FFXIFile** usedFile);
+ChunkView GetChunkView(const BYTE* chunk, const FFXIFile* owner);
 bool EqualId16NoCase(const void* a, const void* b);
-BYTE* FindTextureChunkById16(FFXIFile* file, const void* id16);
+BYTE* FindTextureChunkById16(FFXIFile* file, const void* id16,
+                             size_t* outPayloadBytes = NULL);
+
+// effect_renderer texture data validation
+struct TextureDatInfo
+{
+    UINT   width;
+    UINT   height;
+    DWORD  formatTag;
+    const BYTE* pixelData; // DXT1/DXT3: pixel block start (NULL for palette)
+    UINT   pitch;          // DXT: bytes per block row; palette: bytes per row
+    BYTE   flags;          // chunk payload flag byte (chunk+0x10)
+    BYTE   bitsPerPixel;   // palette formats: 8 or 4
+    DWORD  paletteOffset;  // palette formats: offset from dat to palette DWORDs
+    DWORD  indexOffset;    // palette formats: offset from dat to indices
+};
+bool ParseTextureDat(const BYTE* dat, size_t datBytes, BYTE flags,
+                     TextureDatInfo* out);
 
 // effect_renderer texture cache
-GfxTexture* CreatTex(LPSTR dat);
+GfxTexture* CreatTex(LPSTR dat, size_t datBytes, BYTE flags);
 GfxTexture* FindCachedTexture(const void* id16);
-BOOL RegisterTextureChunk(BYTE* payload);
+BOOL RegisterTextureChunk(BYTE* payload, size_t payloadBytes);
 GfxTexture* ResolveElementTexture(FFXIFile* sourceFile, const void* id16);
 
 // effect_renderer
@@ -416,7 +588,7 @@ void GfxEndGroup();
 bool GfxDrawPrimitives(GfxVertexLayout layout, GfxTexture* texture,
                        const void* vertices, UINT vertexCount, UINT stride,
                        D3D11_PRIMITIVE_TOPOLOGY topology);
-GfxTexture* CreateTextureFromDat(LPSTR dat);
+GfxTexture* CreateTextureFromDat(LPSTR dat, size_t datBytes, BYTE flags);
 
 // sound
 BOOL InitSoundDS(HWND hwnd);
@@ -429,6 +601,7 @@ void SpawnSoundElement(Effect* e, int maxTime, int id);
 
 // effect_data
 void FreeGroupData(EffectGroup* g);
+void DestroyEffectGroup(EffectGroup*& g);
 BOOL FreeEffect(Effect* e);
 BOOL SetupMainChunk(Effect* e, BYTE* chunk);
 void InitAltanaDefaultContext(Effect* e);
@@ -463,7 +636,6 @@ bool ResolveRuntimeChunk(RuntimeContext* w, DWORD id, int type,
                          FileContext** outCtx, BYTE** outChunk);
 void BuildRenderList(EffectGroup* g, RenderList* list,
                      const float cameraForward[3]);
-void FreeRenderList(RenderList* list);
 
 // panel
 void PositionEffectPanel(void);

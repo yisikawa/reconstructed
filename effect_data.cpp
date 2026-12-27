@@ -4,7 +4,7 @@
 #include "effect_elements.h"
 #include "effect_channel.h"
 
-Effect* g_pEffect = NULL;
+EffectPtr g_pEffect;
 char g_schedules[MAX_SCHEDULES][5];
 int  g_scheduleCount = 0;
 char g_selectedSchedule[5] = "";
@@ -44,27 +44,20 @@ void InitAltanaDefaultContext(Effect* e)
 void FreeGroupData(EffectGroup* g)
 {
     if (!g) return;
-    for (int i = 0; i < g->childCount; i++) {
+    for (size_t i = 0; i < g->children.size(); i++) {
         EffectGroup* c = g->children[i];
         if (c) {
             FreeGroupData(c);
             delete c;
         }
-        g->children[i] = NULL;
     }
-    g->childCount = 0;
+    g->children.clear();
     if (g->element) {
         g->element->ReleaseChild();
         delete g->element;
         g->element = NULL;
     }
-    if (g->particles) {
-        delete[] g->particles;
-        g->particles = NULL;
-    }
-    g->particleBytes = 0;
-    g->particleCap = 0;
-    g->particleCount = 0;
+    g->particles.Release();
     if (g->payloadCopy) {
         delete[] g->payloadCopy;
         g->payloadCopy = NULL;
@@ -72,38 +65,39 @@ void FreeGroupData(EffectGroup* g)
     g->payloadSize = 0;
 }
 
+void DestroyEffectGroup(EffectGroup*& g)
+{
+    if (g) {
+        FreeGroupData(g);
+        delete g;
+        g = NULL;
+    }
+}
+
+void EffectDeleter::operator()(Effect* e) const
+{
+    if (e) {
+        FreeEffect(e);
+        delete e;
+    }
+}
+
 // recursive effect free
 BOOL FreeEffect(Effect* e)
 {
-    if (e->groupCount > 0) {
-        for (int i = 0; i < e->groupCount; i++) {
-            EffectGroup* g = e->groups[i];
-            if (g) { FreeGroupData(g); delete g; }
-            e->groups[i] = NULL;
-        }
-    }
-    e->groupCount = 0;
+    for (size_t i = 0; i < e->groups.size(); i++)
+        DestroyEffectGroup(e->groups[i]);
+    e->groups.clear();
 
-    if (e->subCount > 0) {
-        for (int i = 0; i < e->subCount; i++) {
-            Effect* sub = e->subEffects[i];
-            if (sub) { FreeEffect(sub); delete sub; }
-            e->subEffects[i] = NULL;
-        }
+    for (size_t i = 0; i < e->subEffects.size(); i++) {
+        Effect* sub = e->subEffects[i];
+        if (sub) { FreeEffect(sub); delete sub; }
     }
-    e->subCount = 0;
+    e->subEffects.clear();
 
-    if (e->soundCount > 0) {
-        for (int i = 0; i < e->soundCount; i++) {
-            SoundElement* s = e->sounds[i];
-            if (s) {
-                if (s->wave) { s->wave->CrearImg(); delete s->wave; s->wave = NULL; }
-                delete s;
-            }
-            e->sounds[i] = NULL;
-        }
-    }
-    e->soundCount = 0;
+    for (size_t i = 0; i < e->sounds.size(); i++)
+        delete e->sounds[i];
+    e->sounds.clear();
     e->mainChunk = NULL;
     return TRUE;
 }
@@ -111,16 +105,33 @@ BOOL FreeEffect(Effect* e)
 // initialize Effect from the 'main' chunk header
 BOOL SetupMainChunk(Effect* e, BYTE* chunk)
 {
+    if (!e || !chunk) return FALSE;
+    ChunkView view = GetChunkView(chunk, e->file);
+    if (!view.IsValid() || view.size < 0x30) return FALSE;
+
+    DWORD off04 = 0, offTimeline = 0, off0c = 0;
+    int mainValue = 0;
+    if (!ChunkRead(view, 0x20, &off04) ||
+        !ChunkRead(view, 0x24, &offTimeline) ||
+        !ChunkRead(view, 0x28, &off0c) ||
+        !ChunkRead(view, 0x2c, &mainValue)) return FALSE;
+    const unsigned char* p04 = NULL;
+    const unsigned char* pTimeline = NULL;
+    const unsigned char* p0c = NULL;
+    if (!ChunkSlice(view, off04, 1, &p04) ||
+        !ChunkSlice(view, offTimeline, 1, &pTimeline) ||
+        !ChunkSlice(view, off0c, 1, &p0c)) return FALSE;
+
     e->mainChunk = chunk;
-    e->table04   = chunk + *(DWORD*)(chunk + 0x20);
-    e->timeline  = chunk + *(DWORD*)(chunk + 0x24);
-    e->table0c   = chunk + *(DWORD*)(chunk + 0x28);
-    e->mainValue = *(int*)(chunk + 0x2c);
+    e->table04   = (BYTE*)p04;
+    e->timeline  = (BYTE*)pTimeline;
+    e->table0c   = (BYTE*)p0c;
+    e->mainValue = mainValue;
     e->eventTime = 0;
     e->frame     = 0;
-    e->groupCount = 0;
-    e->subCount   = 0;
-    e->soundCount = 0;
+    e->groups.clear();
+    e->subEffects.clear();
+    e->sounds.clear();
     e->remainingTime = 0.0f;
     e->done = false;
     e->targetScheduleEnabled = false;
@@ -160,37 +171,38 @@ bool ResolveRuntimeChunk(RuntimeContext* w, DWORD id, int type,
 // find chunk type 7 with the given 4CC id (WinMain passes 'main')
 BOOL FindMainChunk(Effect* e, FFXIFile* file, DWORD id)
 {
-    if (!file->pdat || file->dwSize == 0) return FALSE;
-    BYTE* p = file->pdat;
-    DWORD flags = *(DWORD*)(p + 4);
-    DWORD next = (flags >> 7) & 0x7ffff;
-    if (next == 0 || file->dwSize < next * 16 || (flags & 0x7f) != 1) return FALSE;
+    if (!e || !file || !file->pdat || file->dwSize < 32) return FALSE;
+    const BYTE* p = file->pdat;
+    DWORD rootFlags = 0;
+    memcpy(&rootFlags, p + 4, sizeof(rootFlags));
+    if ((rootFlags & 0x7f) != 1) return FALSE;
 
-    file->pData = p;
-    while (true) {
-        DWORD chunkFlags = *(DWORD*)(p + 4);
-        DWORD chunkId = *(DWORD*)p;
+    size_t off = 0;
+    while (off + 16 <= (size_t)file->dwSize) {
+        const BYTE* cur = file->pdat + off;
+        DWORD chunkFlags = 0;
+        DWORD chunkId = 0;
+        memcpy(&chunkFlags, cur + 4, sizeof(chunkFlags));
+        memcpy(&chunkId, cur, sizeof(chunkId));
         if ((chunkFlags & 0x7f) == 7 && chunkId == id) {
             e->file = file;
-            return SetupMainChunk(e, p);
+            return SetupMainChunk(e, (BYTE*)cur);
         }
-        if (!file->pData) return FALSE;
-        DWORD nxt = (*(DWORD*)(file->pData + 4) >> 7) & 0x7ffff;
+        DWORD nxt = (chunkFlags >> 7) & 0x7ffff;
         if (nxt == 0) return FALSE;
-        BYTE* p2 = file->pData + nxt * 16;
-        if (p2 >= file->pdat + file->dwSize) return FALSE;
-        file->pData = p2;
-        p = p2;
+        size_t step = (size_t)nxt * 16u;
+        if (step > (size_t)file->dwSize - off) return FALSE;
+        off += step;
     }
+    return FALSE;
 }
 
 void SpawnSubEffect(Effect* e, int param, int id)
 {
     (void)param;
-    if (!e || e->subCount >= MAX_EFFECT_CHILDREN) return;
+    if (!e || e->subEffects.size() >= MAX_EFFECT_CHILDREN) return;
     Effect* sub = new Effect();
-    ZeroMemory(sub, sizeof(Effect));
-    e->subEffects[e->subCount++] = sub;
+    e->subEffects.push_back(sub);
     FFXIFile* used = NULL;
     DATHEAD* chunk = FindChunkFallback(e->file, (DWORD)id, 7, &used);
     sub->file = used ? used : e->file;
@@ -209,11 +221,11 @@ void EnumerateSchedules(FFXIFile* file)
 {
     g_scheduleCount = 0;
     if (!file || !file->pdat || file->dwSize < 16) return;
-    BYTE* pdat = file->pdat;
-    BYTE* end  = pdat + file->dwSize;
-    BYTE* p = pdat;
-    while (p + 16 <= end) {
-        DWORD flags = *(DWORD*)(p + 4);
+    size_t off = 0;
+    while (off + 16 <= (size_t)file->dwSize) {
+        const BYTE* p = file->pdat + off;
+        DWORD flags = 0;
+        memcpy(&flags, p + 4, sizeof(flags));
         if ((flags & 0x7f) == 7) {
             const char* nm = (const char*)p;
             bool dup = false;
@@ -228,9 +240,9 @@ void EnumerateSchedules(FFXIFile* file)
         }
         DWORD nxt = (flags >> 7) & 0x7ffff;
         if (nxt == 0) break;
-        BYTE* p2 = p + nxt * 16;
-        if (p2 <= p || p2 >= end) break;
-        p = p2;
+        size_t step = (size_t)nxt * 16u;
+        if (step > (size_t)file->dwSize - off) break;
+        off += step;
     }
 }
 
@@ -340,10 +352,11 @@ static bool IsKnownList4Type(int t)
 
 static void RememberChildChunk(EffectGroup* g, BYTE* chunk)
 {
-    for (int i = 0; i < MAX_EFFECT_CHILDREN; i++) {
+    for (size_t i = 0; i < g->childChunk.size(); i++) {
         if (g->childChunk[i] == chunk) return;
-        if (g->childChunk[i] == NULL) { g->childChunk[i] = chunk; return; }
     }
+    if (g->childChunk.size() < MAX_EFFECT_CHILDREN)
+        g->childChunk.push_back(chunk);
 }
 
 static void ResolveType1(EffectGroup* g, BYTE* rec, int len)
@@ -457,10 +470,18 @@ static void ResolveList2Record(EffectGroup* g, BYTE* rec, int len)
             LogAppend("%4.4s:[2] type55 texture %4.4s not found\r\n", (char*)g->chunk, (char*)&id);
             break;
         }
-        GfxTexture* tex = FindCachedTexture(c + 0x11);
+        FFXIFile* texFile = used ? used : g->file;
+        ChunkView texView = GetChunkView(c, texFile);
+        if (!texView.IsValid() || texView.size < 0x21) {
+            LogAppend("%4.4s:[2] type55 texture %4.4s truncated\r\n", (char*)g->chunk, (char*)&id);
+            break;
+        }
+        BYTE* payload = c + 0x10;
+        size_t payloadBytes = texView.size - 0x10u;
+        GfxTexture* tex = FindCachedTexture(payload + 1);
         if (!tex) {
-            RegisterTextureChunk(c + 0x10);
-            tex = FindCachedTexture(c + 0x11);
+            if (RegisterTextureChunk(payload, payloadBytes))
+                tex = FindCachedTexture(payload + 1);
         }
         if (tex) g->overrideTex = tex;
         else LogAppend("%4.4s:[2] type55 texture %4.4s could not be registered\r\n", (char*)g->chunk, (char*)&id);
@@ -528,7 +549,7 @@ EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk,
         }
         return NULL;
     }
-    if (parent->childCount >= MAX_EFFECT_CHILDREN) {
+    if (parent->children.size() >= MAX_EFFECT_CHILDREN) {
         static bool loggedCount = false;
         if (!loggedCount) {
             loggedCount = true;
@@ -538,7 +559,6 @@ EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk,
         return NULL;
     }
     EffectGroup* child = new EffectGroup();
-    ZeroMemory(child, sizeof(EffectGroup));
     child->depth = parent->depth + 1;
     child->runContext = parent->runContext;
     // Set before loading so dormant children skip loader transform init.
@@ -550,8 +570,7 @@ EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk,
     child->durationSec = dormant ? 0.0f : durationOverride;
     DWORD id = *(DWORD*)chunk;
     if (!LoadEffectGroup(child, parent->file, (int)id)) {
-        FreeGroupData(child);
-        delete child;
+        DestroyEffectGroup(child);
         return NULL;
     }
     if (dormant) {
@@ -563,7 +582,7 @@ EffectGroup* CreateChildGroupFromChunk(EffectGroup* parent, BYTE* chunk,
         // AltanaView F-09: child+0x5c = parent+0x5e (list4 0x05).
         child->noAutoEnd = parent->persistParticles;
     }
-    parent->children[parent->childCount++] = child;
+    parent->children.push_back(child);
     return child;
 }
 
@@ -623,13 +642,9 @@ BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk)
 {
     if (!g || !chunk) return FALSE;
 
-    DWORD chunkSize = (((*(DWORD*)(chunk + 4)) >> 7) & 0x7ffff) * 16;
-    if (chunkSize <= 0x90) return FALSE;
-    if (g->file) {
-        BYTE* fileStart = g->file->pdat;
-        BYTE* fileEnd = fileStart ? fileStart + g->file->dwSize : NULL;
-        if (!fileStart || chunk < fileStart || chunk + chunkSize > fileEnd) return FALSE;
-    }
+    ChunkView view = GetChunkView(chunk, g->file);
+    if (!view.IsValid() || view.size <= 0x90) return FALSE;
+    DWORD chunkSize = (DWORD)view.size;
 
     g->chunk = chunk;
     g->headerFlags = *(const DWORD*)(chunk + 0x10);
@@ -666,13 +681,10 @@ BOOL ParseEffectGroupChunk(EffectGroup* g, BYTE* chunk)
     // AltanaView FUN_0040e580: loader/build transform initialization.
     InitGroupTransform(g);
 
-    // particle buffer allocation (after layout and children are known)
+    // particle buffer is allocated lazily on the first spawn (layout only)
     g->spawnTimerSec = g->durationSec; // group+0x50
     g->spawnNextSec = g->durationSec;  // group+0x58
-    g->particleCap = MAX_GROUP_PARTICLES;
-    g->particleBytes = g->particleCap * g->particleStride;
-    g->particles = new BYTE[g->particleBytes];
-    ZeroMemory(g->particles, g->particleBytes);
+    g->particles.Reset(g->particleStride);
     return TRUE;
 }
 
@@ -690,12 +702,11 @@ BOOL LoadEffectGroup(EffectGroup* g, FFXIFile* file, int id)
 // timeline command 2 -- create effect group (type-5 chunk)
 void CreateEffectGroup(Effect* e, int duration, int id)
 {
-    if (!e || e->groupCount >= MAX_EFFECT_CHILDREN) return;
+    if (!e || e->groups.size() >= MAX_EFFECT_CHILDREN) return;
     EffectGroup* g = new EffectGroup();
-    ZeroMemory(g, sizeof(EffectGroup));
     g->durationSec = (float)duration / 60.0f;
     g->runContext = e;
-    e->groups[e->groupCount++] = g;
+    e->groups.push_back(g);
     LoadEffectGroup(g, e->file, id);
 
     // Groups can also carry a sound via a list2 type-1 record with kind 0x3d

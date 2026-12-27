@@ -29,18 +29,17 @@ static float FieldF(const BYTE* rec, int len, int off, float def)
 static int ParticleStrideOf(const EffectGroup* g)
 {
     if (!g) return PARTICLE_BASE_BYTES;
-    int stride = g->particleStride;
-    if (stride < PARTICLE_BASE_BYTES)
-        stride = PARTICLE_BASE_BYTES + (g->extraBytes > 0 ? g->extraBytes : 0);
-    return stride;
+    int stride = g->particles.Stride();
+    if (stride >= PARTICLE_BASE_BYTES) return stride;
+    if (g->particleStride >= PARTICLE_BASE_BYTES) return g->particleStride;
+    if (g->extraBytes > 0) return PARTICLE_BASE_BYTES + g->extraBytes;
+    return 0; // unconfigured group: SpawnParticle/BuildRenderList skip it
 }
 
 // true when ext[ch .. ch+dwords-1] fits inside the particle record
 static bool ChanOk(int stride, int ch, int dwords)
 {
-    if (ch < 0 || dwords < 0) return false;
-    long long bytes = (long long)PARTICLE_BASE_BYTES + (long long)(ch + dwords) * 4;
-    return bytes <= stride;
+    return ParticleBuffer::ChannelOk(stride, ch, dwords);
 }
 
 // Copy the parent particle's fixed state block (DWORDs 0..0x41, 0x108 bytes)
@@ -84,13 +83,13 @@ static float s_spawnDt = 1.0f / 60.0f;
 // call, so every newly spawned child particle receives one frame update.
 static void SpawnChildBatch(EffectGroup* child, float dt)
 {
-    if (!child || !child->particles) return;
+    if (!child) return;
     int batch = child->spawnBatchCount > 0 ? child->spawnBatchCount : child->spawnCount;
     if (batch <= 0) batch = 1;
     float oldSpawnDt = s_spawnDt;
     s_spawnDt = dt;
     for (int i = 0; i < batch; i++) {
-        if (child->particleCount >= child->particleCap) break;
+        if (child->particles.Count() >= MAX_GROUP_PARTICLES) break;
         SpawnParticle(child);
     }
     s_spawnDt = oldSpawnDt;
@@ -502,21 +501,20 @@ static void ApplySpawnRecord(EffectGroup* g, BYTE* p, int stride,
 
 void SpawnParticle(EffectGroup* g)
 {
-    if (!g || !g->particles) return;
-    if (g->particleCount >= g->particleCap) {
+    if (!g) return;
+    int stride = ParticleStrideOf(g);
+    if (!g->particles.EnsureLayout(stride)) return;
+    BYTE* p = g->particles.AppendSlot();
+    if (!p) {
         static bool loggedFull = false;
         if (!loggedFull) {
             loggedFull = true;
             const char* name = g->chunk ? (const char*)g->chunk : "????";
             LogAppend("%4.4s: particle cap (%d) reached, spawn skipped\r\n",
-                      name, g->particleCap);
+                      name, MAX_GROUP_PARTICLES);
         }
         return;
     }
-
-    int stride = ParticleStrideOf(g);
-    BYTE* p = g->particles + g->particleCount * stride;
-    ZeroMemory(p, stride);
 
     ChanWord* w = (ChanWord*)p;
     w[P_DW_SCALE].f     = 1.0f;
@@ -543,7 +541,6 @@ void SpawnParticle(EffectGroup* g)
         }
     }
 
-    g->particleCount++;
     g->spawnCounter++;
     // AltanaView FUN_0040e650 tail: SpawnParticle performs the initial
     // ParticleFrameUpdate with the current spawnDt.
@@ -738,9 +735,7 @@ static void LogUpdateUnhandled(const EffectGroup* g, int type)
 static EffectGroup* FindChildGroup(EffectGroup* g, const void* ptr)
 {
     if (!g || !ptr) return NULL;
-    int n = g->childCount;
-    if (n > MAX_EFFECT_CHILDREN) n = MAX_EFFECT_CHILDREN;
-    for (int i = 0; i < n; i++) {
+    for (size_t i = 0; i < g->children.size(); i++) {
         if (g->children[i] == ptr) return g->children[i];
     }
     return NULL;
@@ -1035,11 +1030,12 @@ static void ClearChildReferences(EffectGroup* g, const EffectGroup* child)
 {
     if (!g || !child) return;
 
-    if (g->particles) {
-        int stride = ParticleStrideOf(g);
-        int extWords = (stride - PARTICLE_BASE_BYTES) / 4;
-        for (int i = 0; i < g->particleCount; i++) {
-            ChanWord* ext = (ChanWord*)(g->particles + i * stride + PARTICLE_BASE_BYTES);
+    if (g->particles.Count() > 0) {
+        int extWords = (ParticleStrideOf(g) - PARTICLE_BASE_BYTES) / 4;
+        for (int i = 0; i < g->particles.Count(); i++) {
+            BYTE* p = g->particles.At(i);
+            if (!p) continue;
+            ChanWord* ext = (ChanWord*)(p + PARTICLE_BASE_BYTES);
             for (int w = 0; w < extWords; w++) {
                 if (ext[w].p == child) ext[w].p = NULL;
             }
@@ -1070,11 +1066,8 @@ static void ClearChildReferences(EffectGroup* g, const EffectGroup* child)
 
 static void RemoveChildAt(EffectGroup* g, int index)
 {
-    if (!g || index < 0 || index >= g->childCount) return;
-    for (int k = index; k + 1 < g->childCount; k++)
-        g->children[k] = g->children[k + 1];
-    g->childCount--;
-    g->children[g->childCount] = NULL;
+    if (!g || index < 0 || (size_t)index >= g->children.size()) return;
+    g->children.erase(g->children.begin() + index);
 }
 
 // AltanaView FUN_00410090: called for a particle whose age crossed lifetime.
@@ -1160,25 +1153,20 @@ void GroupUpdate(EffectGroup* g, float dt)
 
     // AltanaView FUN_0040e0b0 step 2-3: update existing particles, run
     // expiry handling for dead particles, and compact deletions once.
-    if (g->particles) {
-        int stride = ParticleStrideOf(g);
-        int write = 0;
-        for (int i = 0; i < g->particleCount; i++) {
-            BYTE* p = g->particles + i * stride;
-            BOOL alive = ParticleFrameUpdate(g, p, dt);
-            if (!alive) {
+    if (g->particles.Count() > 0) {
+        int oldCount = g->particles.Count();
+        if (oldCount > MAX_GROUP_PARTICLES) oldCount = MAX_GROUP_PARTICLES;
+        unsigned char keep[MAX_GROUP_PARTICLES];
+        for (int i = 0; i < oldCount; i++) {
+            BYTE* p = g->particles.At(i);
+            BOOL alive = p ? ParticleFrameUpdate(g, p, dt) : FALSE;
+            if (!alive && p) {
                 float overrun = ((ChanWord*)p)[P_DW_AGE].f - g->lifetimeSec;
                 HandleParticleExpiry(g, p, overrun);
-                if (!g->persistParticles) continue;
             }
-            if (write != i)
-                memmove(g->particles + write * stride, p, stride);
-            write++;
+            keep[i] = (alive || g->persistParticles) ? 1 : 0;
         }
-        if (write < g->particleCount)
-            ZeroMemory(g->particles + write * stride,
-                       (size_t)(g->particleCount - write) * stride);
-        g->particleCount = write;
+        g->particles.Compact(keep);
     }
 
     g->frameAccum += dt;
@@ -1201,21 +1189,20 @@ void GroupUpdate(EffectGroup* g, float dt)
         if (g->spawnPeriodSec <= 0.0f) break; // malformed: avoid spinning
     }
     s_spawnDt = dt;
-    if (!g->noAutoEnd && g->particleCount == 0 && g->spawnTimerSec < 0.0f)
+    if (!g->noAutoEnd && g->particles.Count() == 0 && g->spawnTimerSec < 0.0f)
         g->dying = true;
 
     // Recursive child update; free children that finished (dying and empty).
-    for (int ci = 0; ci < g->childCount && ci < MAX_EFFECT_CHILDREN; ) {
+    for (size_t ci = 0; ci < g->children.size(); ) {
         EffectGroup* child = g->children[ci];
         if (!child) {
             RemoveChildAt(g, ci);
             continue;
         }
         GroupUpdate(child, dt);
-        if (!child->noAutoEnd && child->dying && child->particleCount == 0) {
+        if (!child->noAutoEnd && child->dying && child->particles.Count() == 0) {
             ClearChildReferences(g, child);
-            FreeGroupData(child);
-            delete child;
+            DestroyEffectGroup(child);
             RemoveChildAt(g, ci);
             continue;
         }
@@ -1229,9 +1216,8 @@ void GroupUpdate(EffectGroup* g, float dt)
 static Effect* CreateSubSchedule(Effect* world, BYTE* chunk,
                                  Effect* parentTimeline)
 {
-    if (!world || !chunk || world->subCount >= MAX_EFFECT_CHILDREN) return NULL;
+    if (!world || !chunk || world->subEffects.size() >= MAX_EFFECT_CHILDREN) return NULL;
     Effect* sub = new Effect();
-    ZeroMemory(sub, sizeof(Effect));
     sub->worldContext = world->worldContext;
     sub->fileContext = world->fileContext;
     sub->file = world->file;
@@ -1239,7 +1225,7 @@ static Effect* CreateSubSchedule(Effect* world, BYTE* chunk,
     sub->startTimeSec = world->remainingTime;
     sub->transformRoot = world->transformRoot;
     SetupMainChunk(sub, chunk);
-    world->subEffects[world->subCount++] = sub;
+    world->subEffects.push_back(sub);
     return sub;
 }
 
@@ -1289,8 +1275,8 @@ static BOOL UpdateEffectWithDt(Effect* e, float dt)
 
     // Groups/subschedules created by records in this call already receive a
     // single catch-up update; do not update them a second time at frame end.
-    int groupsBefore = e->groupCount;
-    int subsBefore = e->subCount;
+    int groupsBefore = (int)e->groups.size();
+    int subsBefore = (int)e->subEffects.size();
 
     e->remainingTime -= dt;
     while (e->remainingTime < 0.0f) {
@@ -1308,10 +1294,10 @@ static BOOL UpdateEffectWithDt(Effect* e, float dt)
 
         switch (op) {
         case 0x02: {
-            int before = e->groupCount;
+            size_t before = e->groups.size();
             CreateEffectGroup(e, arg, *(int*)(rec + 8));
-            if (e->groupCount > before) {
-                EffectGroup* g = e->groups[e->groupCount - 1];
+            if (e->groups.size() > before) {
+                EffectGroup* g = e->groups.back();
                 if (g) GroupUpdate(g, catchupDt);
             }
             next = TimelineNext(rec);
@@ -1319,10 +1305,10 @@ static BOOL UpdateEffectWithDt(Effect* e, float dt)
         }
         case 0x3F: {
             if (len >= 0x14) {
-                int before = e->groupCount;
+                size_t before = e->groups.size();
                 CreateEffectGroup(e, arg, *(int*)(rec + 0x10));
-                if (e->groupCount > before) {
-                    EffectGroup* g = e->groups[e->groupCount - 1];
+                if (e->groups.size() > before) {
+                    EffectGroup* g = e->groups.back();
                     if (g) GroupUpdate(g, catchupDt);
                 }
             } else {
@@ -1437,13 +1423,13 @@ static BOOL UpdateEffectWithDt(Effect* e, float dt)
         if (stopTimeline) break;
     }
 
-    for (int i = 0; i < groupsBefore; i++)
+    for (int i = 0; i < groupsBefore && (size_t)i < e->groups.size(); i++)
         GroupUpdate(e->groups[i], 1.0f / 60.0f);
 
-    for (int i = 0; i < subsBefore; i++)
+    for (int i = 0; i < subsBefore && (size_t)i < e->subEffects.size(); i++)
         UpdateEffectFrame(e->subEffects[i]);
 
-    for (int i = 0; i < e->soundCount; i++) {
+    for (size_t i = 0; i < e->sounds.size(); i++) {
         SoundElement* s = e->sounds[i];
         if (s && s->chunk && s->curTime < s->maxTime)
             s->curTime++;
@@ -1460,23 +1446,12 @@ BOOL UpdateEffectFrame(Effect* e)
 // =============================================================================
 // RenderList (AltanaView FUN_0040e300) and group rendering
 // =============================================================================
-void FreeRenderList(RenderList* list)
-{
-    if (!list) return;
-    delete[] list->particles;
-    list->particles = NULL;
-    list->count = 0;
-    list->capacity = 0;
-}
-
 void BuildRenderList(EffectGroup* g, RenderList* list,
                      const float cameraForward[3])
 {
     if (!list) return;
-    list->particles = NULL;
-    list->count = 0;
-    list->capacity = 0;
-    if (!g || !g->element || !g->particles || g->particleCount <= 0) return;
+    list->particles.clear();
+    if (!g || !g->element || g->particles.Count() <= 0) return;
 
     int stride = ParticleStrideOf(g);
     if (stride <= 0) return;
@@ -1487,8 +1462,12 @@ void BuildRenderList(EffectGroup* g, RenderList* list,
         GetDefaultCameraForward(fwd);
     }
 
-    for (int i = 0; i < g->particleCount; i++) {
-        BYTE* p = g->particles + i * stride;
+    int count = g->particles.Count();
+    if (count > MAX_GROUP_PARTICLES) count = MAX_GROUP_PARTICLES;
+    list->particles.reserve((size_t)count);
+    for (int i = 0; i < count; i++) {
+        BYTE* p = g->particles.At(i);
+        if (!p) continue;
         ChanWord* w = (ChanWord*)p;
         if (w[P_DW_COLOR + 3].f <= 0.0f) continue;
         if (w[P_DW_SCALE].f == 0.0f && w[P_DW_SCALE + 1].f == 0.0f &&
@@ -1501,29 +1480,14 @@ void BuildRenderList(EffectGroup* g, RenderList* list,
                       w[P_DW_MATRIX + 14].f * fwd[2];
         w[P_DW_DEPTH].f = depth;
 
-        if (list->count >= list->capacity) {
-            int newCap = list->capacity > 0 ? list->capacity * 2 : 4;
-            BYTE** np = new BYTE*[newCap];
-            if (list->particles) {
-                if (list->count > 0)
-                    memcpy(np, list->particles, sizeof(BYTE*) * list->count);
-                delete[] list->particles;
-            }
-            list->particles = np;
-            list->capacity = newCap;
-        }
         // Descending depth, equal keys keep insertion order.
-        int at = list->count;
+        size_t at = list->particles.size();
         while (at > 0) {
             float prev = ((ChanWord*)list->particles[at - 1])[P_DW_DEPTH].f;
             if (prev >= depth) break;
             at--;
         }
-        if (at < list->count)
-            memmove(&list->particles[at + 1], &list->particles[at],
-                    sizeof(BYTE*) * (list->count - at));
-        list->particles[at] = p;
-        list->count++;
+        list->particles.insert(list->particles.begin() + (ptrdiff_t)at, p);
     }
 }
 
@@ -1534,8 +1498,8 @@ void BuildRenderList(EffectGroup* g, RenderList* list,
 static void DrawGroupParticles(EffectGroup* g, int stride, RenderList* list,
                                 GfxTexture* overrideTex, bool overridePass)
 {
-    if (!g || !g->element || !g->particles) return;
-    int count = list ? list->count : 0;
+    if (!g || !g->element || g->particles.Count() <= 0) return;
+    int count = list ? list->Count() : 0;
     for (int li = 0; li < count; li++) {
         BYTE* p = list->particles[li];
         if (!p) continue;
@@ -1577,7 +1541,7 @@ BOOL DrawEffectGroup(EffectGroup* g)
     DWORD gf = g->groupFlags;
     DWORD blend = g->blendFlags;
 
-    RenderList list = { NULL, 0, 0 };
+    RenderList list;
     BuildRenderList(g, &list, NULL);
 
     GfxBeginGroup();
@@ -1594,7 +1558,6 @@ BOOL DrawEffectGroup(EffectGroup* g)
     }
 
     GfxEndGroup();
-    FreeRenderList(&list);
     return TRUE;
 }
 
@@ -1607,22 +1570,22 @@ static void DrawGroupTree(EffectGroup* g)
 {
     if (!g) return;
     DrawEffectGroup(g);
-    for (int i = 0; i < g->childCount && i < MAX_EFFECT_CHILDREN; i++)
+    for (size_t i = 0; i < g->children.size(); i++)
         DrawGroupTree(g->children[i]);
 }
 
 // draw groups, sub-effects, start sounds
 BOOL DrawEffectFrame(Effect* e)
 {
-    for (int i = 0; i < e->groupCount; i++)
+    for (size_t i = 0; i < e->groups.size(); i++)
         DrawGroupTree(e->groups[i]);
 
-    for (int i = 0; i < e->subCount; i++)
+    for (size_t i = 0; i < e->subEffects.size(); i++)
         DrawEffectFrame(e->subEffects[i]);
 
-    for (int i = 0; i < e->soundCount; i++) {
+    for (size_t i = 0; i < e->sounds.size(); i++) {
         SoundElement* s = e->sounds[i];
-        if (s && s->chunk && s->started == 0 && s->wave != NULL) {
+        if (s && s->chunk && s->started == 0 && s->wave.get() != NULL) {
             s->wave->Play();
             s->started = 1;
         }
