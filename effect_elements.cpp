@@ -96,15 +96,6 @@ BOOL EffectElementA::Setup(BYTE* chunk)
         local_c += 0x10;
     }
     m_vertices = (D3DTEXVERTEX*)(chunk + local_c);
-
-    int totalBytes = m_vertexCount * 0x24;
-    if (SUCCEEDED(g_pD3DDevice->CreateVertexBuffer(totalBytes, 0, D3DFVF_TEXVERTEX, D3DPOOL_MANAGED, &m_pVB, NULL))) {
-        void* pData = NULL;
-        if (SUCCEEDED(m_pVB->Lock(0, 0, &pData, 0))) {
-            CopyMemory(pData, m_vertices, totalBytes);
-            m_pVB->Unlock();
-        }
-    }
     return TRUE;
 }
 
@@ -116,12 +107,12 @@ BOOL EffectElementA::ReleaseChild()
 
 BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                     float uvOffU, float uvOffV,
-                                    IDirect3DTexture9* overrideTex,
+                                    GfxTexture* overrideTex,
                                     const float* texColor, const float* texParam,
                                     const float* particleWeights)
 {
     (void)t; (void)particleWeights;
-    if (!g_pD3DDevice || !m_vertices) return FALSE;
+    if (!GfxIsReady() || !m_vertices) return FALSE;
     int count = m_vertexCount;
     if (count <= 0) return TRUE;
 
@@ -141,7 +132,6 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
                                   &normalMat);
     }
 
-    g_pD3DDevice->SetFVF(D3DFVF_TEXVERTEX);
     D3DTEXVERTEX* temp = new D3DTEXVERTEX[count + 0x32];
     CopyMemory(temp, m_vertices, count * sizeof(D3DTEXVERTEX));
 
@@ -166,29 +156,26 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
         }
     }
 
-    D3DXMATRIX ident;
-    D3DXMatrixIdentity(&ident);
-    g_pD3DDevice->SetTransform(D3DTS_WORLD, &ident);
-
     int v = 0;
     int drawnGroups = 0;
     if (m_numTex > 0) {
         for (int i = 0; i < m_numTex && i < 8; i++) {
-            g_pD3DDevice->SetTexture(0, overrideTex ? overrideTex : m_textures[i]);
             int cnt = m_counts[i];
-            g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, cnt, temp + v * 3, 0x24);
+            GfxDrawPrimitives(GFX_LAYOUT_TEXVERTEX,
+                              overrideTex ? overrideTex : m_textures[i],
+                              temp + v * 3, (UINT)(cnt * 3), 36,
+                              D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             v += cnt;
             drawnGroups++;
         }
-    }
-    if (m_numGroups != 0) {
-        g_pD3DDevice->SetTexture(0, overrideTex);
     }
     for (int k = 0; k < m_numGroups; k++) {
         int ci = drawnGroups + k;
         if (ci >= 4) break;
         int cnt = m_counts[ci];
-        g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, cnt, temp + v * 3, 0x24);
+        GfxDrawPrimitives(GFX_LAYOUT_TEXVERTEX, overrideTex,
+                          temp + v * 3, (UINT)(cnt * 3), 36,
+                          D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         v += cnt;
     }
     delete[] temp;
@@ -208,21 +195,18 @@ BOOL EffectElementB::Setup(BYTE* chunk)
 
 BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                     float uvOffU, float uvOffV,
-                                    IDirect3DTexture9* overrideTex,
+                                    GfxTexture* overrideTex,
                                     const float* texColor, const float* texParam,
                                     const float* particleWeights)
 {
     (void)particleWeights;
     (void)texColor; (void)texParam;
     if (overrideTex != NULL) return TRUE; // B has no second pass
-    if (!g_pD3DDevice || !m_chunk) return FALSE;
+    if (!GfxIsReady() || !m_chunk) return FALSE;
 
     D3DXMATRIX wmat;
     if (world) memcpy(&wmat, world, sizeof(wmat));
     else D3DXMatrixIdentity(&wmat);
-
-    g_pD3DDevice->SetTexture(0, m_pTex);
-    g_pD3DDevice->SetFVF(FVF_SIMPLE);
 
     BYTE* block = m_chunk + 0x28;
     int lodCount = (int)m_numLod;
@@ -250,10 +234,8 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
             v[i].u += uvOffU;
             v[i].v += uvOffV;
         }
-        D3DXMATRIX ident;
-        D3DXMatrixIdentity(&ident);
-        g_pD3DDevice->SetTransform(D3DTS_WORLD, &ident);
-        g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, count * 2, raw, sizeof(SimpleVertex));
+        GfxDrawPrimitives(GFX_LAYOUT_SIMPLE, m_pTex, raw, (UINT)(count * 6), 24,
+                          D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         delete[] raw;
     }
     return TRUE;
@@ -289,13 +271,13 @@ BOOL EffectElementC::Setup(BYTE* chunk)
 
 BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                     float uvOffU, float uvOffV,
-                                    IDirect3DTexture9* overrideTex,
+                                    GfxTexture* overrideTex,
                                     const float* texColor, const float* texParam,
                                     const float* particleWeights)
 {
     (void)t; (void)texColor; (void)texParam;
     if (overrideTex != NULL) return TRUE; // C has no second pass
-    if (!g_pD3DDevice || !m_chunk) return FALSE;
+    if (!GfxIsReady() || !m_chunk) return FALSE;
     if (m_weightCount < 1 || m_weightCount > 4 || m_triCount == 0) return TRUE;
 
     float normW[4];
@@ -327,13 +309,8 @@ BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
         buf[i].color = MulColor255(m_colors[i], colorMul);
     }
 
-    D3DXMATRIX ident;
-    D3DXMatrixIdentity(&ident);
-    g_pD3DDevice->SetTransform(D3DTS_WORLD, &ident);
-    g_pD3DDevice->SetTexture(0, m_pTex);
-    g_pD3DDevice->SetFVF(FVF_SIMPLE);
-    g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (int)m_triCount,
-                                  buf, sizeof(SimpleVertex));
+    GfxDrawPrimitives(GFX_LAYOUT_SIMPLE, m_pTex, buf, (UINT)(m_triCount * 3), 24,
+                      D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     delete[] buf;
     return TRUE;
 }
@@ -459,7 +436,7 @@ BOOL EffectElementRing::ElementCommand(DWORD arg)
 
 BOOL EffectElementRing::DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                         float uvOffU, float uvOffV,
-                                        IDirect3DTexture9* overrideTex,
+                                        GfxTexture* overrideTex,
                                         const float* texColor, const float* texParam,
                                         const float* particleWeights)
 {
@@ -468,7 +445,7 @@ BOOL EffectElementRing::DrawWithParams(const D3DMATRIX* world, float t, DWORD co
     // AltanaView ring vtable+0xc (second/override pass) is FUN_0040b540, an
     // empty function: nothing is drawn on the type-0x55 override pass.
     if (overrideTex != NULL) return TRUE;
-    if (!g_pD3DDevice) return FALSE;
+    if (!GfxIsReady()) return FALSE;
     if (m_sides <= 0) return TRUE; // malformed 0x3A payload: draw nothing
 
     // FUN_0040d160 reads the particle colour floats directly and doubles the
@@ -486,12 +463,8 @@ BOOL EffectElementRing::DrawWithParams(const D3DMATRIX* world, float t, DWORD co
         // Vertices are already transformed by the particle matrix; AltanaView
         // FUN_0040d160 uses FVF 0x42 (XYZ|DIFFUSE), no texture, and one
         // triangle strip with primitiveCount = vertexCount - 2.
-        D3DXMATRIX ident;
-        D3DXMatrixIdentity(&ident);
-        g_pD3DDevice->SetTransform(D3DTS_WORLD, &ident);
-        g_pD3DDevice->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
-        g_pD3DDevice->SetTexture(0, NULL);
-        g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, n - 2, verts, sizeof(RingVertex));
+        GfxDrawPrimitives(GFX_LAYOUT_COLOR, NULL, verts, (UINT)n, 16,
+                          D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     }
     delete[] verts;
     return TRUE;

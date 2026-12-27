@@ -6,10 +6,10 @@
 // Reconstructed : from Ghidra 12.2 decompilation of Palladium .exe, using the
 // shared modules in old_src/ (ffxi.cpp, ffxidx3d.cpp, Selenium.cpp)
 // as references.
-// Direct3D 9 port : the original used Direct3D 8 (d3d8.h / d3dx8math.h) and
-// DirectSound 8. This source targets Direct3D 9 (d3d9.h /
-// d3dx9.h) while keeping DirectSound 8 for audio.
-// Build: see build.bat / Palladium.vcxproj (9 .cpp files + Palladium.rc)
+// Direct3D 11 port : the original used Direct3D 8 (d3d8.h / d3dx8math.h) and
+// DirectSound 8. This source targets Direct3D 11 (d3d11.h / dxgi.h) and
+// XAudio2.
+// Build: see build.bat / Palladium.vcxproj (11 .cpp files + Palladium.rc)
 // Notes:
 // * The Japanese UI strings are stored in the source as UTF-8; compile with
 // /source-charset:utf-8 /execution-charset:.932 to produce Shift-JIS bytes
@@ -17,6 +17,7 @@
 // =============================================================================
 
 #include "palladium.h"
+#include "dx11_gfx.h"
 
 HWND g_hwndMain = NULL;
 int  g_effectIndex = 0;
@@ -233,12 +234,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     if (InitD3D(g_hwndMain)) {
         g_bD3DReady = 1;
-    } else {
-        MessageBoxA(NULL, "Direct3D9の初期化に失敗・・(- -)", "error", MB_OK | MB_ICONEXCLAMATION);
     }
 
     if (!InitSoundDS(g_hwndMain)) {
-        MessageBoxA(NULL, "DirectSound8の初期化に失敗・・(- -)", "error", MB_OK | MB_ICONEXCLAMATION);
+        MessageBoxA(NULL, "XAudio2の初期化に失敗・・(- -)", "error", MB_OK | MB_ICONEXCLAMATION);
     }
 
     ShowWindow(g_hwndMain, nCmdShow);

@@ -21,7 +21,7 @@ public:
     //                on pass 1. Drives the pass-2 rotation / normal-derived UV.
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
-                                IDirect3DTexture9* overrideTex,
+                                GfxTexture* overrideTex,
                                 const float* texColor, const float* texParam,
                                 const float* particleWeights = NULL) = 0;
     // Legacy entry point: draws with the element's own color / UV / textures.
@@ -54,19 +54,15 @@ class EffectElementA : public EffectElement
 {
 public:
     EffectElementA() : m_field28(0), m_vertexCount(0), m_numTex(0), m_numGroups(0),
-                       m_vertices(NULL), m_pVB(NULL)
+                       m_vertices(NULL)
     {
         m_counts[0] = m_counts[1] = m_counts[2] = m_counts[3] = 0;
         for (int i = 0; i < 8; i++) m_textures[i] = NULL;
     }
-    virtual ~EffectElementA()
-    {
-        if (m_pVB) { m_pVB->Release(); m_pVB = NULL; }
-    }
     virtual BOOL Setup(BYTE* chunk);
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
-                                IDirect3DTexture9* overrideTex,
+                                GfxTexture* overrideTex,
                                 const float* texColor, const float* texParam,
                                 const float* particleWeights);
     virtual BOOL ReleaseChild();
@@ -77,8 +73,7 @@ public:
     int   m_numGroups;     // +0x34
     int   m_counts[4];     // +0x38
     D3DTEXVERTEX* m_vertices; // +0x48
-    IDirect3DTexture9* m_textures[8]; // +0x18
-    IDirect3DVertexBuffer9* m_pVB;    // +0x14
+    GfxTexture* m_textures[8]; // +0x18
 };
 
 // ---- class B: LOD mesh ------------------------------------
@@ -89,7 +84,7 @@ public:
     virtual BOOL Setup(BYTE* chunk);
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
-                                IDirect3DTexture9* overrideTex,
+                                GfxTexture* overrideTex,
                                 const float* texColor, const float* texParam,
                                 const float* particleWeights);
 
@@ -98,7 +93,7 @@ public:
     WORD  m_numLod;    // +0x2a
     WORD  m_w2c;       // +0x2c
     WORD  m_w2e;       // +0x2e
-    IDirect3DTexture9* m_pTex; // +0x18
+    GfxTexture* m_pTex; // +0x18
 };
 
 // ---- class C: interpolated triangle list ------------------
@@ -114,7 +109,7 @@ public:
     virtual BOOL Setup(BYTE* chunk);
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
-                                IDirect3DTexture9* overrideTex,
+                                GfxTexture* overrideTex,
                                 const float* texColor, const float* texParam,
                                 const float* particleWeights);
     virtual BOOL ReleaseChild() { return TRUE; }
@@ -130,7 +125,7 @@ public:
     float* m_uvs;
     WORD   m_triCount;
     const float* m_posBase[4];
-    IDirect3DTexture9* m_pTex;
+    GfxTexture* m_pTex;
 };
 
 // ElementC weighted-position helpers (AltanaView FUN_0040ca50).
@@ -192,7 +187,7 @@ public:
     virtual BOOL Setup(BYTE* chunk);
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
-                                IDirect3DTexture9* overrideTex,
+                                GfxTexture* overrideTex,
                                 const float* texColor, const float* texParam,
                                 const float* particleWeights);
     virtual BOOL ElementCommand(DWORD arg);

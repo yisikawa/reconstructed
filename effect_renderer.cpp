@@ -4,6 +4,9 @@
 
 EffectRenderer* g_pEffectRenderer = NULL;
 
+TexCacheEntry g_texCache[MAX_TEXTURES];
+int           g_texCount = 0;
+
 // -----------------------------------------------------------------------------
 // Embedded HLSL (compiled at runtime with D3DCompile)
 // -----------------------------------------------------------------------------
@@ -782,4 +785,36 @@ GfxTexture* CreateTextureFromDat(LPSTR dat)
 {
     if (!GfxIsReady() || !dat) return NULL;
     return g_pEffectRenderer->CreateTextureFromDat(dat);
+}
+
+// -----------------------------------------------------------------------------
+// Texture cache (replaces the D3D9 implementation that lived in d3d_gfx.cpp)
+// -----------------------------------------------------------------------------
+GfxTexture* CreatTex(LPSTR dat)
+{
+    return CreateTextureFromDat(dat);
+}
+
+GfxTexture* FindCachedTexture(const void* id16)
+{
+    if (!id16) return NULL;
+    for (int i = 0; i < g_texCount; i++) {
+        if (memcmp(id16, g_texCache[i].id, 16) == 0)
+            return g_texCache[i].pTex;
+    }
+    return NULL;
+}
+
+// register a DAT chunk of type 0x20 into the global texture cache.
+// Parameter is the chunk payload (chunk + 0x10): IMGINFO { BYTE flg; char id[16]; ... }
+BOOL RegisterTextureChunk(BYTE* payload)
+{
+    if (!payload || g_texCount >= MAX_TEXTURES) return FALSE;
+    TexCacheEntry& e = g_texCache[g_texCount];
+    memcpy(e.id, payload + 1, 16);
+    e.used = 0;
+    e.pTex = CreatTex((LPSTR)(payload + 0x11));
+    if (!e.pTex) return FALSE;
+    g_texCount++;
+    return TRUE;
 }

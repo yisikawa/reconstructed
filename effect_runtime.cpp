@@ -1532,7 +1532,7 @@ void BuildRenderList(EffectGroup* g, RenderList* list,
 // override texture bound for every draw call (pass 2). On the override pass
 // the particle's P_DW_TEXCOLOR / P_DW_TEXPARAM are forwarded to the element.
 static void DrawGroupParticles(EffectGroup* g, int stride, RenderList* list,
-                                IDirect3DTexture9* overrideTex, bool overridePass)
+                                GfxTexture* overrideTex, bool overridePass)
 {
     if (!g || !g->element || !g->particles) return;
     int count = list ? list->count : 0;
@@ -1565,79 +1565,23 @@ static void DrawGroupParticles(EffectGroup* g, int stride, RenderList* list,
     (void)stride;
 }
 
-// Restore the render states RenderFrame expects before DrawEffectFrame so the
-// next group, sub-effect or HUD text starts from the same defaults.
-static void ResetEffectRenderStates(void)
-{
-    g_pD3DDevice->SetRenderState(D3DRS_ZENABLE, FALSE);
-    g_pD3DDevice->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
-    g_pD3DDevice->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-    g_pD3DDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
-    g_pD3DDevice->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    g_pD3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    g_pD3DDevice->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-    g_pD3DDevice->SetTexture(0, NULL);
-    D3DXMATRIX identity;
-    D3DXMatrixIdentity(&identity);
-    g_pD3DDevice->SetTransform(D3DTS_WORLD, &identity);
-}
-
 BOOL DrawEffectGroup(EffectGroup* g)
 {
     if (!g) return FALSE;
-    if (!g_pD3DDevice) return FALSE;
+    if (!GfxIsReady()) return FALSE;
     if (!g->element) return TRUE;
 
     int stride = ParticleStrideOf(g);
     if (stride <= 0) return TRUE;
 
-    IDirect3DStateBlock9* stateBlock = NULL;
-    bool captured = false;
-    if (SUCCEEDED(g_pD3DDevice->CreateStateBlock(D3DSBT_ALL, &stateBlock)) &&
-        stateBlock) {
-        captured = SUCCEEDED(stateBlock->Capture());
-    }
-
     DWORD gf = g->groupFlags;
     DWORD blend = g->blendFlags;
 
-    // Blend states (REA of FUN_0040e460):
-    //   D3DRS_BLENDOP   = (blendFlags & 2) ? REVSUBTRACT : ADD
-    //   D3DRS_DESTBLEND = (blendFlags & 4) ? INVSRCALPHA : ONE
-    // SRCBLEND is fixed to SRCALPHA. AltanaView assumes ALPHABLENDENABLE is
-    // enabled globally; RenderFrame never enables it, so enable per group.
-    g_pD3DDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    g_pD3DDevice->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    g_pD3DDevice->SetRenderState(D3DRS_BLENDOP,
-        (blend & 2) ? D3DBLENDOP_REVSUBTRACT : D3DBLENDOP_ADD);
-    g_pD3DDevice->SetRenderState(D3DRS_DESTBLEND,
-        (blend & 4) ? D3DBLEND_INVSRCALPHA : D3DBLEND_ONE);
-
-    // Z states (REA of FUN_0040e460: state 0x0e = ZWRITEENABLE, 0x07 = ZENABLE):
-    //   ZWRITEENABLE = (groupFlags >> 12) & 1
-    //   ZENABLE      = ((groupFlags & 0xf) != 0xD)
-    // AltanaView does not touch CULLMODE, so keep RenderFrame's D3DCULL_NONE
-    // for every group (design §5.8 "or current convention").
-    g_pD3DDevice->SetRenderState(D3DRS_ZWRITEENABLE, (gf & 0x1000) ? TRUE : FALSE);
-    g_pD3DDevice->SetRenderState(D3DRS_ZENABLE, ((gf & 0xf) != 0xD) ? TRUE : FALSE);
-
-    // Texture stage / sampler states restored from the pre-refactor
-    // DrawEffectGroup (texture * vertex diffuse, linear filtering).
-    g_pD3DDevice->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE4X);
-    g_pD3DDevice->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-    g_pD3DDevice->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    g_pD3DDevice->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE4X);
-    g_pD3DDevice->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-    g_pD3DDevice->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    g_pD3DDevice->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-    g_pD3DDevice->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-
-    // Shared default texture substitution: Palladium has no shared white
-    // texture, so NULL (untextured) is used (design §5.8).
-    if (gf & 0x100000) g_pD3DDevice->SetTexture(0, NULL);
-
     RenderList list = { NULL, 0, 0 };
     BuildRenderList(g, &list, NULL);
+
+    GfxBeginGroup();
+    GfxSetGroupStates(gf, blend, false);
 
     // Pass 1: element's own textures.
     DrawGroupParticles(g, stride, &list, NULL, false);
@@ -1645,21 +1589,12 @@ BOOL DrawEffectGroup(EffectGroup* g)
     // Pass 2 (type 0x55 texture + type1 flag 0x01000000): draw the same
     // particles again with the override texture and additive destination.
     if ((gf & 0x01000000) && g->overrideTex) {
-        g_pD3DDevice->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-        g_pD3DDevice->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-        g_pD3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-        g_pD3DDevice->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-        g_pD3DDevice->SetRenderState(D3DRS_ZENABLE, FALSE);
+        GfxSetGroupStates(gf, blend, true);
         DrawGroupParticles(g, stride, &list, g->overrideTex, true);
     }
 
+    GfxEndGroup();
     FreeRenderList(&list);
-    if (captured && stateBlock) {
-        stateBlock->Apply();
-    } else {
-        ResetEffectRenderStates();
-    }
-    if (stateBlock) stateBlock->Release();
     return TRUE;
 }
 

@@ -457,7 +457,7 @@ static void ResolveList2Record(EffectGroup* g, BYTE* rec, int len)
             LogAppend("%4.4s:[2] type55 texture %4.4s not found\r\n", (char*)g->chunk, (char*)&id);
             break;
         }
-        IDirect3DTexture9* tex = FindCachedTexture(c + 0x11);
+        GfxTexture* tex = FindCachedTexture(c + 0x11);
         if (!tex) {
             RegisterTextureChunk(c + 0x10);
             tex = FindCachedTexture(c + 0x11);

@@ -9,14 +9,14 @@
 #include <mmsystem.h>
 #include <mmreg.h>
 #include <xaudio2.h>
-#include <d3d9.h>
 #include <d3d11.h>
+#include <dxgi.h>
+#include <d3dcompiler.h>
 #include "dx11_math.h"
 
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "xaudio2.lib")
 #pragma comment(lib, "ole32.lib")
-#pragma comment(lib, "d3d9.lib")
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d3dcompiler.lib")
@@ -53,9 +53,6 @@ struct D3DTEXVERTEX
 };
 #pragma pack(pop)
 
-#define D3DFVF_TEXVERTEX (D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_NORMAL | D3DFVF_TEX1)
-#define FVF_SIMPLE       (D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1)
-
 // Simple 24-byte vertex used by effect element rendering
 struct SimpleVertex
 {
@@ -83,7 +80,7 @@ struct TexCacheEntry
 {
     char id[16];
     BYTE used;
-    IDirect3DTexture9* pTex;
+    GfxTexture* pTex;
 };
 
 #define MAX_TEXTURES 4096
@@ -224,7 +221,7 @@ struct EffectGroup
     // Resolved references
     EffectElement* element;
     void*  pointTable;              // type 0x3E (0x4F)
-    IDirect3DTexture9* overrideTex; // type 0x20 (0x55)
+    GfxTexture* overrideTex;        // type 0x20 (0x55)
     BYTE*  childChunk[MAX_EFFECT_CHILDREN];
     // Runtime state
     DWORD  groupFlags, blendFlags;
@@ -342,12 +339,14 @@ inline ChanWord* ParticleExt(BYTE* particle, int ch) { return ((ChanWord*)partic
 // Shared globals (definitions live in their owning .cpp)
 // -----------------------------------------------------------------------------
 extern char g_ffxiDir[512];
-extern LPDIRECT3D9         g_pD3D;
-extern LPDIRECT3DDEVICE9   g_pD3DDevice;
-extern BOOL                g_bSetupOK;
-extern HWND                g_hwndMain;
-extern BOOL                g_bD3DReady;
-extern D3DCAPS9            g_d3dCaps;
+extern ID3D11Device*           g_pDevice;
+extern ID3D11DeviceContext*    g_pContext;
+extern IDXGISwapChain*         g_pSwapChain;
+extern ID3D11RenderTargetView* g_pRTV;
+extern ID3D11DepthStencilView* g_pDSV;
+extern BOOL                    g_bSetupOK;
+extern HWND                    g_hwndMain;
+extern BOOL                    g_bD3DReady;
 
 extern class EffectRenderer* g_pEffectRenderer;
 
@@ -397,13 +396,10 @@ void InitFFXIDataFolder(void);
 void InitSharedFile(void);
 DATHEAD* FindChunkFallback(FFXIFile* primary, DWORD id, int type, FFXIFile** usedFile);
 
-// d3d_gfx
-IDirect3DTexture9* CreatTex(LPSTR dat);
-BOOL InitD3D(HWND hwnd);
-void CleanUpD3D(void);
-IDirect3DTexture9* FindCachedTexture(const void* id16);
+// effect_renderer texture cache
+GfxTexture* CreatTex(LPSTR dat);
+GfxTexture* FindCachedTexture(const void* id16);
 BOOL RegisterTextureChunk(BYTE* payload);
-void RenderFrame(void);
 
 // effect_renderer
 bool GfxIsReady();

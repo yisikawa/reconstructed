@@ -63,16 +63,8 @@ struct D3DXQUATERNION : XMFLOAT4
 //======================================================================
 // D3DXMATRIX 互換型
 //======================================================================
-// 途中状態で <d3d9.h> と共存する間は、実 D3DX9 と同じく D3DMATRIX を基底に
-// する（SetTransform 等の D3DMATRIX* 引数へ暗黙変換できるようにするため）。
-// <d3d9.h> を外した後（Task 4 以降）は XMFLOAT4X4 を基底にする。
-#ifdef _D3D9_H_
-typedef D3DMATRIX D3DXMatrixBase;
-#else
-typedef XMFLOAT4X4 D3DXMatrixBase;
-#endif
-
-struct D3DXMATRIX : D3DXMatrixBase
+// XMFLOAT4X4 を基底にする（64 バイト row-major）。
+struct D3DXMATRIX : XMFLOAT4X4
 {
 	D3DXMATRIX() {}
 	D3DXMATRIX(
@@ -96,15 +88,15 @@ struct D3DXMATRIX : D3DXMatrixBase
 
 	D3DXMATRIX operator*(const D3DXMATRIX& m) const {
 		D3DXMATRIX r;
-		XMStoreFloat4x4(reinterpret_cast<XMFLOAT4X4*>(&r),
-		                XMMatrixMultiply(XMLoadFloat4x4(reinterpret_cast<const XMFLOAT4X4*>(this)),
-		                                 XMLoadFloat4x4(reinterpret_cast<const XMFLOAT4X4*>(&m))));
+		XMStoreFloat4x4(static_cast<XMFLOAT4X4*>(&r),
+		                XMMatrixMultiply(XMLoadFloat4x4(static_cast<const XMFLOAT4X4*>(this)),
+		                                 XMLoadFloat4x4(static_cast<const XMFLOAT4X4*>(&m))));
 		return r;
 	}
 	D3DXMATRIX& operator*=(const D3DXMATRIX& m) {
-		XMStoreFloat4x4(reinterpret_cast<XMFLOAT4X4*>(this),
-		                XMMatrixMultiply(XMLoadFloat4x4(reinterpret_cast<const XMFLOAT4X4*>(this)),
-		                                 XMLoadFloat4x4(reinterpret_cast<const XMFLOAT4X4*>(&m))));
+		XMStoreFloat4x4(static_cast<XMFLOAT4X4*>(this),
+		                XMMatrixMultiply(XMLoadFloat4x4(static_cast<const XMFLOAT4X4*>(this)),
+		                                 XMLoadFloat4x4(static_cast<const XMFLOAT4X4*>(&m))));
 		return *this;
 	}
 	D3DXMATRIX operator+(const D3DXMATRIX& m) const {
@@ -132,22 +124,19 @@ struct D3DXMATRIX : D3DXMatrixBase
 	}
 };
 
-// D3DMATRIX と XMFLOAT4X4 は同じ 64 バイト row-major レイアウト
 static_assert(sizeof(D3DXMATRIX) == sizeof(XMFLOAT4X4), "D3DXMATRIX layout mismatch");
 
 inline XMFLOAT4X4* D3DXMatrixToXM(D3DXMATRIX* m)
 {
-	return reinterpret_cast<XMFLOAT4X4*>(static_cast<D3DXMatrixBase*>(m));
+	return static_cast<XMFLOAT4X4*>(m);
 }
 inline const XMFLOAT4X4* D3DXMatrixToXM(const D3DXMATRIX* m)
 {
-	return reinterpret_cast<const XMFLOAT4X4*>(static_cast<const D3DXMatrixBase*>(m));
+	return static_cast<const XMFLOAT4X4*>(m);
 }
 
-// D3D9 の D3DMATRIX 互換エイリアス（<d3d9.h> 未インクルード時のみ）
-#ifndef _D3D9_H_
+// D3DMATRIX 互換エイリアス
 typedef D3DXMATRIX D3DMATRIX;
-#endif
 
 
 //======================================================================
