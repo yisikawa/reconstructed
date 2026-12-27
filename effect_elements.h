@@ -19,11 +19,15 @@ public:
     //                it (AltanaView FUN_0040bf00) instead of colorMul.
     //   texParam   : override-pass P_DW_TEXPARAM (3 floats yaw/pitch/roll); NULL
     //                on pass 1. Drives the pass-2 rotation / normal-derived UV.
+    //   bindOwnTexture: false when groupFlags & 0x100000 (AltanaView passes
+    //                !bVar5 to the element draw); the element then leaves the
+    //                group's fallback texture (g_pDefaultTexture) bound.
     virtual BOOL DrawWithParams(const D3DMATRIX* world, float t, DWORD colorMul,
                                 float uvOffU, float uvOffV,
                                 IDirect3DTexture9* overrideTex,
                                 const float* texColor, const float* texParam,
-                                const float* particleWeights = NULL) = 0;
+                                const float* particleWeights = NULL,
+                                bool bindOwnTexture = true) = 0;
     // Legacy entry point: draws with the element's own color / UV / textures.
     virtual BOOL Draw(float t)
     {
@@ -68,7 +72,8 @@ public:
                                 float uvOffU, float uvOffV,
                                 IDirect3DTexture9* overrideTex,
                                 const float* texColor, const float* texParam,
-                                const float* particleWeights);
+                                const float* particleWeights,
+                                bool bindOwnTexture = true);
     virtual BOOL ReleaseChild();
 
     DWORD m_field28;       // +0x28
@@ -91,7 +96,8 @@ public:
                                 float uvOffU, float uvOffV,
                                 IDirect3DTexture9* overrideTex,
                                 const float* texColor, const float* texParam,
-                                const float* particleWeights);
+                                const float* particleWeights,
+                                bool bindOwnTexture = true);
 
     BYTE* m_chunk;     // +0x4c
     WORD  m_w28;       // +0x28
@@ -116,7 +122,8 @@ public:
                                 float uvOffU, float uvOffV,
                                 IDirect3DTexture9* overrideTex,
                                 const float* texColor, const float* texParam,
-                                const float* particleWeights);
+                                const float* particleWeights,
+                                bool bindOwnTexture = true);
     virtual BOOL ReleaseChild() { return TRUE; }
 
     BYTE*  m_chunk;
@@ -194,7 +201,8 @@ public:
                                 float uvOffU, float uvOffV,
                                 IDirect3DTexture9* overrideTex,
                                 const float* texColor, const float* texParam,
-                                const float* particleWeights);
+                                const float* particleWeights,
+                                bool bindOwnTexture = true);
     virtual BOOL ElementCommand(DWORD arg);
 
     int   m_sides;        // ring+0x08 (default 8)

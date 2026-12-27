@@ -8,6 +8,27 @@ ID3DXFont*          g_pFont      = NULL;
 D3DCAPS9            g_d3dCaps;
 TexCacheEntry       g_texCache[MAX_TEXTURES];
 int                 g_texCount   = 0;
+IDirect3DTexture9*  g_pDefaultTexture = NULL;
+
+// AltanaView DAT_0045d53c: 4x4 solid A8R8G8B8 (R=128, G=128, B=128, A=32)
+// bound for groups with groupFlags & 0x100000 before the element draw.
+static IDirect3DTexture9* CreateDefaultTexture()
+{
+    IDirect3DTexture9* pTex = NULL;
+    if (!g_pD3DDevice) return NULL;
+    if (FAILED(g_pD3DDevice->CreateTexture(4, 4, 1, 0, D3DFMT_A8R8G8B8,
+                                           D3DPOOL_MANAGED, &pTex, NULL)))
+        return NULL;
+    D3DLOCKED_RECT rc;
+    if (SUCCEEDED(pTex->LockRect(0, &rc, NULL, 0))) {
+        for (DWORD y = 0; y < 4; y++) {
+            DWORD* row = (DWORD*)((BYTE*)rc.pBits + y * rc.Pitch);
+            for (DWORD x = 0; x < 4; x++) row[x] = 0x20808080u;
+        }
+        pTex->UnlockRect(0);
+    }
+    return pTex;
+}
 
 // -----------------------------------------------------------------------------
 // Direct3D 9 helpers (ported from old_src/ffxidx3d.cpp:
@@ -124,6 +145,7 @@ BOOL InitD3D(HWND hwnd)
         }
     }
     g_pD3DDevice->GetDeviceCaps(&g_d3dCaps);
+    g_pDefaultTexture = CreateDefaultTexture();
     g_bSetupOK = TRUE;
     return TRUE;
 }
@@ -131,6 +153,10 @@ BOOL InitD3D(HWND hwnd)
 void CleanUpD3D(void)
 {
     if (!g_bSetupOK) return;
+    if (g_pDefaultTexture) {
+        g_pDefaultTexture->Release();
+        g_pDefaultTexture = NULL;
+    }
     if (g_pD3DDevice) {
         g_pD3DDevice->Release();
         g_pD3DDevice = NULL;

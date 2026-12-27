@@ -1532,7 +1532,8 @@ void BuildRenderList(EffectGroup* g, RenderList* list,
 // override texture bound for every draw call (pass 2). On the override pass
 // the particle's P_DW_TEXCOLOR / P_DW_TEXPARAM are forwarded to the element.
 static void DrawGroupParticles(EffectGroup* g, int stride, RenderList* list,
-                                IDirect3DTexture9* overrideTex, bool overridePass)
+                                IDirect3DTexture9* overrideTex, bool overridePass,
+                                bool bindOwnTexture)
 {
     if (!g || !g->element || !g->particles) return;
     int count = list ? list->count : 0;
@@ -1560,7 +1561,7 @@ static void DrawGroupParticles(EffectGroup* g, int stride, RenderList* list,
         }
         const float* weights = &w[P_DW_WEIGHTS].f;
         g->element->DrawWithParams(&world, t, colorMul, uvU, uvV, overrideTex,
-                                   texColor, texParam, weights);
+                                   texColor, texParam, weights, bindOwnTexture);
     }
     (void)stride;
 }
@@ -1633,15 +1634,16 @@ BOOL DrawEffectGroup(EffectGroup* g)
     g_pD3DDevice->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
     g_pD3DDevice->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
 
-    // Shared default texture substitution: Palladium has no shared white
-    // texture, so NULL (untextured) is used (design §5.8).
-    if (gf & 0x100000) g_pD3DDevice->SetTexture(0, NULL);
+    // AltanaView FUN_0040e460: when groupFlags & 0x100000, bind the shared
+    // fallback texture (DAT_0045d53c: 4x4 solid A8R8G8B8 R=128 G=128 B=128
+    // A=32) and pass !flag to the element draw so it leaves that texture bound.
+    if (gf & 0x100000) g_pD3DDevice->SetTexture(0, g_pDefaultTexture);
 
     RenderList list = { NULL, 0, 0 };
     BuildRenderList(g, &list, NULL);
 
-    // Pass 1: element's own textures.
-    DrawGroupParticles(g, stride, &list, NULL, false);
+    // Pass 1: element's own textures (unless the group fallback is active).
+    DrawGroupParticles(g, stride, &list, NULL, false, (gf & 0x100000) == 0);
 
     // Pass 2 (type 0x55 texture + type1 flag 0x01000000): draw the same
     // particles again with the override texture and additive destination.
@@ -1651,7 +1653,7 @@ BOOL DrawEffectGroup(EffectGroup* g)
         g_pD3DDevice->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
         g_pD3DDevice->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
         g_pD3DDevice->SetRenderState(D3DRS_ZENABLE, FALSE);
-        DrawGroupParticles(g, stride, &list, g->overrideTex, true);
+        DrawGroupParticles(g, stride, &list, g->overrideTex, true, true);
     }
 
     FreeRenderList(&list);

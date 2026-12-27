@@ -118,7 +118,8 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
                                     float uvOffU, float uvOffV,
                                     IDirect3DTexture9* overrideTex,
                                     const float* texColor, const float* texParam,
-                                    const float* particleWeights)
+                                    const float* particleWeights,
+                                    bool bindOwnTexture)
 {
     (void)t; (void)particleWeights;
     if (!g_pD3DDevice || !m_vertices) return FALSE;
@@ -174,7 +175,8 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     int drawnGroups = 0;
     if (m_numTex > 0) {
         for (int i = 0; i < m_numTex && i < 8; i++) {
-            g_pD3DDevice->SetTexture(0, overrideTex ? overrideTex : m_textures[i]);
+            if (overrideTex) g_pD3DDevice->SetTexture(0, overrideTex);
+            else if (bindOwnTexture) g_pD3DDevice->SetTexture(0, m_textures[i]);
             int cnt = m_counts[i];
             g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, cnt, temp + v * 3, 0x24);
             v += cnt;
@@ -182,7 +184,8 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
         }
     }
     if (m_numGroups != 0) {
-        g_pD3DDevice->SetTexture(0, overrideTex);
+        if (overrideTex) g_pD3DDevice->SetTexture(0, overrideTex);
+        else if (bindOwnTexture) g_pD3DDevice->SetTexture(0, NULL);
     }
     for (int k = 0; k < m_numGroups; k++) {
         int ci = drawnGroups + k;
@@ -210,7 +213,8 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
                                     float uvOffU, float uvOffV,
                                     IDirect3DTexture9* overrideTex,
                                     const float* texColor, const float* texParam,
-                                    const float* particleWeights)
+                                    const float* particleWeights,
+                                    bool bindOwnTexture)
 {
     (void)particleWeights;
     (void)texColor; (void)texParam;
@@ -221,7 +225,7 @@ BOOL EffectElementB::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     if (world) memcpy(&wmat, world, sizeof(wmat));
     else D3DXMatrixIdentity(&wmat);
 
-    g_pD3DDevice->SetTexture(0, m_pTex);
+    if (bindOwnTexture) g_pD3DDevice->SetTexture(0, m_pTex);
     g_pD3DDevice->SetFVF(FVF_SIMPLE);
 
     BYTE* block = m_chunk + 0x28;
@@ -291,7 +295,8 @@ BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
                                     float uvOffU, float uvOffV,
                                     IDirect3DTexture9* overrideTex,
                                     const float* texColor, const float* texParam,
-                                    const float* particleWeights)
+                                    const float* particleWeights,
+                                    bool bindOwnTexture)
 {
     (void)t; (void)texColor; (void)texParam;
     if (overrideTex != NULL) return TRUE; // C has no second pass
@@ -330,7 +335,7 @@ BOOL EffectElementC::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     D3DXMATRIX ident;
     D3DXMatrixIdentity(&ident);
     g_pD3DDevice->SetTransform(D3DTS_WORLD, &ident);
-    g_pD3DDevice->SetTexture(0, m_pTex);
+    if (bindOwnTexture) g_pD3DDevice->SetTexture(0, m_pTex);
     g_pD3DDevice->SetFVF(FVF_SIMPLE);
     g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (int)m_triCount,
                                   buf, sizeof(SimpleVertex));
@@ -461,10 +466,11 @@ BOOL EffectElementRing::DrawWithParams(const D3DMATRIX* world, float t, DWORD co
                                         float uvOffU, float uvOffV,
                                         IDirect3DTexture9* overrideTex,
                                         const float* texColor, const float* texParam,
-                                        const float* particleWeights)
+                                        const float* particleWeights,
+                                        bool bindOwnTexture)
 {
     (void)t; (void)uvOffU; (void)uvOffV; (void)texColor; (void)texParam;
-    (void)particleWeights;
+    (void)particleWeights; (void)bindOwnTexture;
     // AltanaView ring vtable+0xc (second/override pass) is FUN_0040b540, an
     // empty function: nothing is drawn on the type-0x55 override pass.
     if (overrideTex != NULL) return TRUE;

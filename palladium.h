@@ -344,6 +344,7 @@ extern char                g_debugLog[4096];
 
 extern TexCacheEntry       g_texCache[MAX_TEXTURES];
 extern int                 g_texCount;
+extern IDirect3DTexture9*  g_pDefaultTexture;
 
 extern FFXIFile            g_effectFile;
 extern FFXIFile            g_sharedFile;
