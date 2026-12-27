@@ -4,7 +4,6 @@ LPDIRECT3D9         g_pD3D       = NULL;
 LPDIRECT3DDEVICE9   g_pD3DDevice = NULL;
 BOOL                g_bSetupOK   = FALSE;
 BOOL                g_bD3DReady  = FALSE;
-ID3DXFont*          g_pFont      = NULL;
 D3DCAPS9            g_d3dCaps;
 TexCacheEntry       g_texCache[MAX_TEXTURES];
 int                 g_texCount   = 0;
@@ -177,15 +176,10 @@ void GetDefaultCameraForward(float out[3])
     out[2] = -0.279194f;
 }
 
-// render one frame (HUD text + effect)
+// render one frame (effect; HUD text returns in Task 5)
 void RenderFrame(void)
 {
     if (!g_bD3DReady) return;
-
-    RECT rc;
-    GetClientRect(g_hwndMain, &rc);
-    rc.top += (rc.bottom - rc.top) / 3;
-    RECT hud = { 0, 0, 320, 480 };
 
     BOOL haveEffect = (g_effectFile.pdat != NULL &&
                        g_effectFile.dwSize != 0 &&
@@ -194,11 +188,6 @@ void RenderFrame(void)
     if (!haveEffect) {
         g_pD3DDevice->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff000000, 1.0f, 0);
         g_pD3DDevice->BeginScene();
-        if (g_pFont) {
-            char msg[256];
-            lstrcpyA(msg, "この番号のエフェクトはありません。");
-            g_pFont->DrawTextA(NULL, msg, -1, &rc, DT_CENTER, 0xFFFFFFFF);
-        }
         g_pD3DDevice->EndScene();
         g_pD3DDevice->Present(NULL, NULL, NULL, NULL);
         return;
@@ -223,9 +212,6 @@ void RenderFrame(void)
     g_pD3DDevice->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff2a172d, 1.0f, 0);
     g_pD3DDevice->BeginScene();
     DrawEffectFrame(g_pEffect);
-    if (g_pFont) {
-        g_pFont->DrawTextA(NULL, g_debugLog, -1, &hud, 0, 0xFFFFFF00);
-    }
     g_pD3DDevice->EndScene();
     g_pD3DDevice->Present(NULL, NULL, NULL, NULL);
 }

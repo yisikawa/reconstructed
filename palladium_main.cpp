@@ -233,20 +233,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
     if (InitD3D(g_hwndMain)) {
         g_bD3DReady = 1;
-        // Direct3D 9 / D3DX9 font creation (original D3DX8 used D3DXCreateFont(hDevice, HFONT, &pFont))
-        D3DXFONT_DESCA fd;
-        ZeroMemory(&fd, sizeof(fd));
-        fd.Height         = 12;
-        fd.Width          = 0;
-        fd.Weight         = FW_NORMAL;
-        fd.MipLevels      = 1;
-        fd.Italic         = FALSE;
-        fd.CharSet        = DEFAULT_CHARSET;
-        fd.OutputPrecision = OUT_DEFAULT_PRECIS;
-        fd.Quality        = DEFAULT_QUALITY;
-        fd.PitchAndFamily = 0x30;
-        lstrcpyA(fd.FaceName, "Arial");
-        D3DXCreateFontIndirectA(g_pD3DDevice, &fd, &g_pFont);
     } else {
         MessageBoxA(NULL, "Direct3D9の初期化に失敗・・(- -)", "error", MB_OK | MB_ICONEXCLAMATION);
     }
@@ -369,10 +355,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         }
     }
     g_texCount = 0;
-    if (g_pFont) {
-        g_pFont->Release();
-        g_pFont = NULL;
-    }
     DeleteObject(hFont);
     if (g_hFontPanel) {
         DeleteObject(g_hFontPanel);

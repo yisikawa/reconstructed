@@ -3003,6 +3003,31 @@ static bool TestSpawn0x07()
     return pass;
 }
 
+static bool TestDxMathCompat()
+{
+    D3DXMATRIX ypr, expected, tmp;
+    D3DXMatrixRotationYawPitchRoll(&ypr, 0.7f, 0.3f, -0.4f);
+    // D3DXMatrixRotationYawPitchRoll = Rz(roll) * Rx(pitch) * Ry(yaw)（行ベクトル規約）
+    D3DXMatrixRotationZ(&expected, -0.4f);
+    D3DXMatrixRotationX(&tmp, 0.3f);
+    D3DXMatrixMultiply(&expected, &expected, &tmp);
+    D3DXMatrixRotationY(&tmp, 0.7f);
+    D3DXMatrixMultiply(&expected, &expected, &tmp);
+    for (int i = 0; i < 16; i++)
+        if (!Approx(((float*)&ypr)[i], ((float*)&expected)[i])) return false;
+
+    D3DXMATRIX proj;
+    D3DXVECTOR3 eye(3.752995f, -1.49013f, 0.678575f);
+    D3DXMatrixPerspectiveFovRH(&proj, 1.0f, 800.0f / 600.0f, 0.125f, 64.0f);
+    if (!Approx(proj._11, 1.0f / tanf(0.5f) * (600.0f / 800.0f))) return false; // cot(fov/2)/aspect
+    if (!Approx(proj._22, 1.0f / tanf(0.5f))) return false;
+    if (!Approx(proj._33, 64.0f / (0.125f - 64.0f))) return false;
+    if (!Approx(proj._34, -1.0f)) return false;
+    if (!Approx(proj._43, 0.125f * 64.0f / (0.125f - 64.0f))) return false;
+    if (!Approx(proj._44, 0.0f)) return false;
+    return true;
+}
+
 static void RunTest(const char* name, bool (*fn)())
 {
     bool ok = fn();
@@ -3071,6 +3096,7 @@ int main()
     RunTest("test_render_list_sort", TestRenderListSort);
     RunTest("test_render_list_capacity", TestRenderListCapacity);
     RunTest("test_spawn_0x07", TestSpawn0x07);
+    RunTest("test_dx_math_compat", TestDxMathCompat);
     if (g_failures > 0) {
         printf("%d test(s) FAILED\n", g_failures);
         return 1;

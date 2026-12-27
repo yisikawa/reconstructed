@@ -10,13 +10,12 @@
 #include <mmreg.h>
 #include <xaudio2.h>
 #include <d3d9.h>
-#include <d3dx9.h>
+#include "dx11_math.h"
 
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "xaudio2.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "d3d9.lib")
-#pragma comment(lib, "d3dx9.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -332,7 +331,6 @@ extern LPDIRECT3DDEVICE9   g_pD3DDevice;
 extern BOOL                g_bSetupOK;
 extern HWND                g_hwndMain;
 extern BOOL                g_bD3DReady;
-extern ID3DXFont*          g_pFont;
 extern D3DCAPS9            g_d3dCaps;
 
 extern IXAudio2*               g_pXAudio2;
