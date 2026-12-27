@@ -72,33 +72,72 @@ void BlendElementCPosition(const float* const base[4], int count,
 
 BOOL EffectElementA::Setup(BYTE* chunk)
 {
-    m_field28 = *(DWORD*)(chunk + 0x10);
-    m_numTex = (int)*(signed char*)(chunk + 0x14);
-    m_numGroups = (int)*(signed char*)(chunk + 0x15);
-    m_vertexCount = (int)*(short*)(chunk + 0x16) * 3;
+    if (!chunk) return FALSE;
+    DWORD chunkFlags = *(const DWORD*)(chunk + 4);
+    size_t chunkSize = (size_t)((chunkFlags >> 7) & 0x7ffff) * 16u;
+    if (chunkSize < 0x18) return FALSE;
 
+    m_field28 = *(const DWORD*)(chunk + 0x10);
+    m_numTex = (int)*(const signed char*)(chunk + 0x14);
+    m_numGroups = (int)*(const signed char*)(chunk + 0x15);
+    short vc = *(const short*)(chunk + 0x16);
+    if (vc < 0 || m_numTex < 0 || m_numGroups < 0) return FALSE;
+
+    const int total = m_numTex + m_numGroups;
+    if (total <= 0 || total > 0x1000) return FALSE;
+    m_vertexCount = (int)vc * 3;
+
+    // AltanaView FUN_0040b9d0: chunk+0x16 is the total triangle count;
+    // the per-texture/group triangle counts start at chunk+0x18 (total shorts).
+    m_counts.resize((size_t)total);
     int sum = 0;
-    for (int i = 0; i < 4; i++) {
-        if (m_numTex + m_numGroups <= i) break;
-        short c = *(short*)(chunk + 0x16 + i * 2);
+    for (int i = 0; i < total; i++) {
+        size_t off = (size_t)(0x18 + i * 2);
+        if (off + 2 > chunkSize) return FALSE;
+        short c = *(const short*)(chunk + off);
+        if (c < 0) return FALSE;
         sum += c;
-        m_counts[i] = (int)c;
+        m_counts[(size_t)i] = (int)c;
     }
     if (m_vertexCount != sum * 3) {
         LogAppend("%4.4s: data missmatch. l=%d tnum=%d colnum=%d numVer=%d \r\n",
                   (char*)chunk, m_field28, m_numTex, m_numGroups, m_vertexCount);
     }
 
-    int local_c = 0x1e;
-    for (int i = 0; i < m_numTex && i < 8; i++) {
-        if (i == 0) { /* keep local_c start */ }
-        m_textures[i] = ResolveElementTexture(m_sourceFile, chunk + local_c);
+    size_t local_c = (size_t)(0x18 + total * 2);
+    if (m_numTex > 0) {
+        // AltanaView scans forward 2 bytes at a time until a printable pair
+        // is found (the counts array is followed by zero padding).
+        bool found = false;
+        while (local_c + 2 <= chunkSize) {
+            BYTE b0 = chunk[local_c];
+            BYTE b1 = chunk[local_c + 1];
+            if (b0 >= 0x20 && b0 <= 0x7e && b1 >= 0x20 && b1 <= 0x7e) {
+                found = true;
+                break;
+            }
+            local_c += 2;
+        }
+        if (!found) return FALSE;
+    } else {
+        // AltanaView FUN_0040b9d0 when numTex == 0: pad counts to 4-byte units.
+        int pad = (-1 - total) & 3;
+        local_c += (size_t)pad * 2;
+    }
+    if (local_c + (size_t)m_numTex * 0x10u > chunkSize) return FALSE;
+    m_textures.resize((size_t)m_numTex);
+    for (int i = 0; i < m_numTex; i++) {
+        m_textures[(size_t)i] = ResolveElementTexture(m_sourceFile, chunk + local_c);
         local_c += 0x10;
     }
+
+    size_t totalBytes = (size_t)m_vertexCount * sizeof(D3DTEXVERTEX);
+    if (local_c > chunkSize || totalBytes > chunkSize - local_c) return FALSE;
     m_vertices = (D3DTEXVERTEX*)(chunk + local_c);
 
-    int totalBytes = m_vertexCount * 0x24;
-    if (SUCCEEDED(g_pD3DDevice->CreateVertexBuffer(totalBytes, 0, D3DFVF_TEXVERTEX, D3DPOOL_MANAGED, &m_pVB, NULL))) {
+    if (m_pVB) { m_pVB->Release(); m_pVB = NULL; }
+    if (!g_pD3DDevice) return TRUE;
+    if (SUCCEEDED(g_pD3DDevice->CreateVertexBuffer((UINT)totalBytes, 0, D3DFVF_TEXVERTEX, D3DPOOL_MANAGED, &m_pVB, NULL))) {
         void* pData = NULL;
         if (SUCCEEDED(m_pVB->Lock(0, 0, &pData, 0))) {
             CopyMemory(pData, m_vertices, totalBytes);
@@ -174,10 +213,12 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     int v = 0;
     int drawnGroups = 0;
     if (m_numTex > 0) {
-        for (int i = 0; i < m_numTex && i < 8; i++) {
+        int texEntries = (int)m_textures.size();
+        if (texEntries > (int)m_counts.size()) texEntries = (int)m_counts.size();
+        for (int i = 0; i < texEntries; i++) {
             if (overrideTex) g_pD3DDevice->SetTexture(0, overrideTex);
-            else if (bindOwnTexture) g_pD3DDevice->SetTexture(0, m_textures[i]);
-            int cnt = m_counts[i];
+            else if (bindOwnTexture) g_pD3DDevice->SetTexture(0, m_textures[(size_t)i]);
+            int cnt = m_counts[(size_t)i];
             g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, cnt, temp + v * 3, 0x24);
             v += cnt;
             drawnGroups++;
@@ -189,8 +230,8 @@ BOOL EffectElementA::DrawWithParams(const D3DMATRIX* world, float t, DWORD color
     }
     for (int k = 0; k < m_numGroups; k++) {
         int ci = drawnGroups + k;
-        if (ci >= 4) break;
-        int cnt = m_counts[ci];
+        if (ci >= (int)m_counts.size()) break;
+        int cnt = m_counts[(size_t)ci];
         g_pD3DDevice->DrawPrimitiveUP(D3DPT_TRIANGLELIST, cnt, temp + v * 3, 0x24);
         v += cnt;
     }

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include <vector>
 #include <mmsystem.h>
 #include <mmreg.h>
 #include <dsound.h>

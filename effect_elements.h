@@ -60,8 +60,6 @@ public:
     EffectElementA() : m_field28(0), m_vertexCount(0), m_numTex(0), m_numGroups(0),
                        m_vertices(NULL), m_pVB(NULL)
     {
-        m_counts[0] = m_counts[1] = m_counts[2] = m_counts[3] = 0;
-        for (int i = 0; i < 8; i++) m_textures[i] = NULL;
     }
     virtual ~EffectElementA()
     {
@@ -80,9 +78,9 @@ public:
     int   m_vertexCount;   // +0x2c
     int   m_numTex;        // +0x30
     int   m_numGroups;     // +0x34
-    int   m_counts[4];     // +0x38
+    std::vector<int> m_counts; // per-texture / per-group triangle counts
     D3DTEXVERTEX* m_vertices; // +0x48
-    IDirect3DTexture9* m_textures[8]; // +0x18
+    std::vector<IDirect3DTexture9*> m_textures; // non-owning per-texture refs
     IDirect3DVertexBuffer9* m_pVB;    // +0x14
 };
 
