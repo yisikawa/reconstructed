@@ -62,7 +62,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <AdditionalLibraryDirectories>$(DXSDK_DIR)Lib\x86;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>d3d9.lib;dsound.lib;dxguid.lib;winmm.lib;user32.lib;gdi32.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d3d9.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;dsound.lib;dxguid.lib;winmm.lib;user32.lib;gdi32.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <ResourceCompile>
       <AdditionalIncludeDirectories>$(DXSDK_DIR)Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -80,7 +80,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <AdditionalLibraryDirectories>$(DXSDK_DIR)Lib\x86;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>d3d9.lib;dsound.lib;dxguid.lib;winmm.lib;user32.lib;gdi32.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>d3d9.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;dsound.lib;dxguid.lib;winmm.lib;user32.lib;gdi32.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <ResourceCompile>
       <AdditionalIncludeDirectories>$(DXSDK_DIR)Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -91,6 +91,7 @@
     <ClCompile Include="palladium_util.cpp" />
     <ClCompile Include="ffxi_file.cpp" />
     <ClCompile Include="d3d_gfx.cpp" />
+    <ClCompile Include="effect_renderer.cpp" />
     <ClCompile Include="sound.cpp" />
     <ClCompile Include="effect_elements.cpp" />
     <ClCompile Include="effect_data.cpp" />
@@ -102,6 +103,7 @@
     <ClInclude Include="palladium.h" />
     <ClInclude Include="dx11_math.h" />
     <ClInclude Include="effect_elements.h" />
+    <ClInclude Include="effect_renderer.h" />
     <ClInclude Include="effect_channel.h" />
     <ClInclude Include="sound.h" />
   </ItemGroup>

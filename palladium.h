@@ -10,12 +10,16 @@
 #include <mmreg.h>
 #include <xaudio2.h>
 #include <d3d9.h>
+#include <d3d11.h>
 #include "dx11_math.h"
 
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "xaudio2.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "d3d9.lib")
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -58,6 +62,18 @@ struct SimpleVertex
     float x, y, z;
     DWORD color;
     float u, v;
+};
+
+// -----------------------------------------------------------------------------
+// DX11 renderer types
+// -----------------------------------------------------------------------------
+typedef ID3D11ShaderResourceView GfxTexture;
+
+enum GfxVertexLayout
+{
+    GFX_LAYOUT_TEXVERTEX = 0,
+    GFX_LAYOUT_SIMPLE    = 1,
+    GFX_LAYOUT_COLOR     = 2
 };
 
 // -----------------------------------------------------------------------------
@@ -333,6 +349,8 @@ extern HWND                g_hwndMain;
 extern BOOL                g_bD3DReady;
 extern D3DCAPS9            g_d3dCaps;
 
+extern class EffectRenderer* g_pEffectRenderer;
+
 extern IXAudio2*               g_pXAudio2;
 extern IXAudio2MasteringVoice* g_pMasterVoice;
 extern BOOL                    g_bDSOK;
@@ -386,9 +404,20 @@ void CleanUpD3D(void);
 IDirect3DTexture9* FindCachedTexture(const void* id16);
 BOOL RegisterTextureChunk(BYTE* payload);
 void RenderFrame(void);
+
+// effect_renderer
+bool GfxIsReady();
+void GfxSetViewProj(const D3DXMATRIX* view, const D3DXMATRIX* proj);
 bool BuildAltanaCamera(D3DXMATRIX* outView, D3DXMATRIX* outProj);
 bool GetEffectViewMatrix(D3DXMATRIX* outView);
 void GetDefaultCameraForward(float out[3]);
+void GfxBeginGroup();
+void GfxSetGroupStates(DWORD groupFlags, DWORD blendFlags, bool overridePass);
+void GfxEndGroup();
+bool GfxDrawPrimitives(GfxVertexLayout layout, GfxTexture* texture,
+                       const void* vertices, UINT vertexCount, UINT stride,
+                       D3D11_PRIMITIVE_TOPOLOGY topology);
+GfxTexture* CreateTextureFromDat(LPSTR dat);
 
 // sound
 BOOL InitSoundDS(HWND hwnd);

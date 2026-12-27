@@ -3028,6 +3028,23 @@ static bool TestDxMathCompat()
     return true;
 }
 
+static bool TestGfxNullRendererContracts()
+{
+    if (GfxIsReady()) return false;
+    D3DXMATRIX view, expected, dummy;
+    if (!GetEffectViewMatrix(&view)) return false;
+    BuildAltanaCamera(&expected, &dummy);
+    for (int i = 0; i < 16; i++)
+        if (!Approx(((float*)&view)[i], ((float*)&expected)[i])) return false;
+    BYTE vtx[16] = {};
+    if (GfxDrawPrimitives(GFX_LAYOUT_TEXVERTEX, NULL, vtx, 3, 36,
+                          D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST)) return false;
+    if (CreateTextureFromDat(NULL) != NULL) return false;
+    GfxSetViewProj(&expected, &dummy); // must not crash with NULL renderer
+    GfxBeginGroup(); GfxEndGroup();    // must not crash with NULL renderer
+    return true;
+}
+
 static void RunTest(const char* name, bool (*fn)())
 {
     bool ok = fn();
@@ -3097,6 +3114,7 @@ int main()
     RunTest("test_render_list_capacity", TestRenderListCapacity);
     RunTest("test_spawn_0x07", TestSpawn0x07);
     RunTest("test_dx_math_compat", TestDxMathCompat);
+    RunTest("test_gfx_null_renderer_contracts", TestGfxNullRendererContracts);
     if (g_failures > 0) {
         printf("%d test(s) FAILED\n", g_failures);
         return 1;
