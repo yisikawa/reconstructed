@@ -19,7 +19,8 @@ DirectSound8 を XAudio2 に置き換える。
 ### ゴール
 
 - DirectX SDK (June 2010) なしでビルド・実行できる（Windows SDK 10.0 のヘッダと
-  `d3d11.lib` / `dxgi.lib` / `d3dcompiler.lib` / `xaudio2.lib` ほか Windows SDK のライブラリのみ）
+  `d3d11.lib` / `dxgi.lib` / `d3dcompiler.lib` / `xaudio2.lib` / `ole32.lib`（XAudio2 の COM 初期化用）
+  ほか Windows SDK のライブラリのみ）
 - 現行機能の維持:
   - `effect_renew.txt` の読み込みとパネル（カテゴリ・エフェクト一覧・schedule コンボ）
   - AltanaView カメラ（RH、fov 1.0、aspect 800/600、near 0.125、far 64）での描画
@@ -199,7 +200,7 @@ ModelTest 側の既存資産（`include/ewhm/DxMath.h`、`AppRenderer` の DX11 
 
 - `Palladium.vcxproj` / `build.bat` / `tests/build_tests.bat` から DXSDK 参照と
   `d3d9.lib` / `d3dx9.lib` / `dsound.lib` / `dxguid.lib` を削除し、
-  `d3d11.lib` / `dxgi.lib` / `d3dcompiler.lib` / `xaudio2.lib` に変更する。
+  `d3d11.lib` / `dxgi.lib` / `d3dcompiler.lib` / `xaudio2.lib` / `ole32.lib` に変更する。
 - テストビルドは `d3d_gfx.cpp` を `effect_renderer.cpp` に置き換え、`dx11_gfx.cpp` はリンクしない。
 
 ## 検証方針

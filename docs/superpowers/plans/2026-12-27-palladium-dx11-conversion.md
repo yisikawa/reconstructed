@@ -14,7 +14,7 @@
 
 - Win32 32bit / MSVC v143 / `CharacterSet=MultiByte` / `/source-charset:utf-8 /execution-charset:.932` を維持する。
 - DirectX SDK (June 2010) のヘッダ・ライブラリ（`DXSDK_DIR`）に依存しない最終状態にする。
-- 使用ライブラリは Windows SDK の `d3d11.lib` / `dxgi.lib` / `d3dcompiler.lib` / `xaudio2.lib` / `winmm.lib` / `user32.lib` / `gdi32.lib` / `advapi32.lib` のみ（`d3d9` / `d3dx9` / `dsound` は削除）。
+- 使用ライブラリは Windows SDK の `d3d11.lib` / `dxgi.lib` / `d3dcompiler.lib` / `xaudio2.lib` / `ole32.lib`（XAudio2 の COM 初期化用） / `winmm.lib` / `user32.lib` / `gdi32.lib` / `advapi32.lib` のみ（`d3d9` / `d3dx9` / `dsound` は削除）。
 - CPU 側の頂点生成、色計算（`MulColor255` / `MulColor128` / `PackColorRGBA`）、チャンネルエンジン、ADPCM デコーダ、`ReadData()` のループ、`.spw` ヘッダ解析は変更しない。
 - `tests/engine_tests.cpp` の既存テストはすべて通り、`cmd /c tests\build_tests.bat` の出力が `ALL PASS` であること。
 - `build.bat` のビルド出力が `Build OK: palladium.exe` であること。
@@ -50,7 +50,7 @@
 - [ ] **Step 1: `palladium.h` の音声ヘッダ・グローバル・lib を更新する**
 
   - `#include <dsound.h>` を `#include <xaudio2.h>` に変更
-  - `#pragma comment(lib, "dsound.lib")` / `dxguid.lib` を削除し `xaudio2.lib` を追加
+  - `#pragma comment(lib, "dsound.lib")` / `dxguid.lib` を削除し `xaudio2.lib` と `ole32.lib`（XAudio2 の COM 初期化用）を追加
   - `LPDIRECTSOUND8 g_pDSD` / `LPDIRECTSOUNDBUFFER g_pDSP` の extern を
     `IXAudio2* g_pXAudio2;` / `IXAudio2MasteringVoice* g_pMasterVoice;` に変更（`g_bDSOK` は維持）
 
@@ -74,7 +74,7 @@
     イベント・スレッドハンドルクローズ
   - XAudio2 のネイティブループ（`LoopBegin` / `LoopLength` / `LoopCount`）は使わず、現行どおり
     `ReadData()` で巻き戻す。パン／音量は現行未使用のため設定しない
-  - `tests/build_tests.bat` のリンクライブラリから `dsound.lib` / `dxguid.lib` を外し `xaudio2.lib` を追加
+  - `tests/build_tests.bat` のリンクライブラリから `dsound.lib` / `dxguid.lib` を外し `xaudio2.lib` / `ole32.lib` を追加
 
 - [ ] **Step 3: ビルドと既存テストを確認する**
 
@@ -352,7 +352,7 @@ git commit -m "feat: add device-injected DX11 effect renderer"
 - `Palladium.vcxproj` / `build.bat` / `tests/build_tests.bat`:
   - `d3d_gfx.cpp` → `effect_renderer.cpp` + `dx11_gfx.cpp`（テストは `effect_renderer.cpp` のみ）
   - DXSDK_DIR プロパティ・include/lib ディレクトリ・チェックを削除
-  - リンクを `d3d11.lib dxgi.lib d3dcompiler.lib xaudio2.lib winmm.lib user32.lib gdi32.lib advapi32.lib`
+  - リンクを `d3d11.lib dxgi.lib d3dcompiler.lib xaudio2.lib ole32.lib winmm.lib user32.lib gdi32.lib advapi32.lib`
 
 - [ ] **Step 2: エフェクトコードを新 API へ変換する**
 
