@@ -65,14 +65,14 @@ static const char kEffectPS[] =
     "    float2 uv    : TEXCOORD0;\n"
     "};\n"
     "\n"
+    "float4 FfModulate2X(float4 arg1, float4 arg2)\n"
+    "{\n"
+    "    return saturate(arg1 * arg2 * 2.0);\n"
+    "}\n"
+    "\n"
     "float4 FfModulate4X(float4 arg1, float4 arg2)\n"
     "{\n"
     "    return saturate(arg1 * arg2 * 4.0);\n"
-    "}\n"
-    "\n"
-    "float4 FfModulate(float4 arg1, float4 arg2)\n"
-    "{\n"
-    "    return saturate(arg1 * arg2);\n"
     "}\n"
     "\n"
     "float4 PSMain(PSInput input) : SV_TARGET\n"
@@ -80,10 +80,11 @@ static const char kEffectPS[] =
     "    float4 diffuse = input.color;\n"
     "    float4 textureValue = tex.Sample(samp, input.uv);\n"
     "    float4 next;\n"
-    "    // COLOROP = MODULATE4X (COLORARG1 = TEXTURE, COLORARG2 = DIFFUSE)\n"
-    "    next.rgb = FfModulate4X(textureValue, diffuse).rgb;\n"
-    "    // ALPHAOP = MODULATE   (ALPHAARG1 = TEXTURE, ALPHAARG2 = DIFFUSE)\n"
-    "    next.a   = FfModulate(textureValue, diffuse).a;\n"
+    "    // AltanaView 0x4089d0 / 0x40b850 (Texture=1):\n"
+    "    // COLOROP = MODULATE2X (COLORARG1 = TEXTURE, COLORARG2 = DIFFUSE)\n"
+    "    next.rgb = FfModulate2X(textureValue, diffuse).rgb;\n"
+    "    // ALPHAOP = MODULATE4X (ALPHAARG1 = TEXTURE, ALPHAARG2 = DIFFUSE)\n"
+    "    next.a   = FfModulate4X(textureValue, diffuse).a;\n"
     "    return next;\n"
     "}\n";
 
@@ -815,7 +816,7 @@ GfxTexture* FindCachedTexture(const void* id16)
 {
     if (!id16) return NULL;
     for (int i = 0; i < g_texCount; i++) {
-        if (memcmp(id16, g_texCache[i].id, 16) == 0)
+        if (EqualId16NoCase(id16, g_texCache[i].id))
             return g_texCache[i].pTex;
     }
     return NULL;
@@ -833,4 +834,30 @@ BOOL RegisterTextureChunk(BYTE* payload)
     if (!e.pTex) return FALSE;
     g_texCount++;
     return TRUE;
+}
+
+// Resolve an ElementA/B/C texture by its 16-byte ID. AltanaView
+// FUN_004059a0 looks the name up in the DAT context the element chunk came
+// from and lazily creates the texture from that context's type 0x20 chunk.
+// Palladium only pre-registers the current DAT's type 0x20 chunks, so shared
+// DAT textures (e.g. Fire III hit7 -> "hit3    hit30   ") need this fallback.
+GfxTexture* ResolveElementTexture(FFXIFile* sourceFile, const void* id16)
+{
+    if (!id16) return NULL;
+    GfxTexture* tex = FindCachedTexture(id16);
+    if (tex) return tex;
+
+    BYTE* payload = NULL;
+    if (sourceFile) payload = FindTextureChunkById16(sourceFile, id16);
+    if (!payload && sourceFile != &g_effectFile)
+        payload = FindTextureChunkById16(&g_effectFile, id16);
+    if (!payload && g_sharedReady && sourceFile != &g_sharedFile)
+        payload = FindTextureChunkById16(&g_sharedFile, id16);
+    if (!payload) return NULL;
+
+    tex = FindCachedTexture(payload + 1);
+    if (tex) return tex;
+    if (!GfxIsReady()) return NULL;
+    if (!RegisterTextureChunk(payload)) return NULL;
+    return FindCachedTexture(payload + 1);
 }

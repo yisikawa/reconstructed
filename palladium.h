@@ -395,11 +395,14 @@ float InterpKeyframe(const float* key, float t);
 void InitFFXIDataFolder(void);
 void InitSharedFile(void);
 DATHEAD* FindChunkFallback(FFXIFile* primary, DWORD id, int type, FFXIFile** usedFile);
+bool EqualId16NoCase(const void* a, const void* b);
+BYTE* FindTextureChunkById16(FFXIFile* file, const void* id16);
 
 // effect_renderer texture cache
 GfxTexture* CreatTex(LPSTR dat);
 GfxTexture* FindCachedTexture(const void* id16);
 BOOL RegisterTextureChunk(BYTE* payload);
+GfxTexture* ResolveElementTexture(FFXIFile* sourceFile, const void* id16);
 
 // effect_renderer
 bool GfxIsReady();
