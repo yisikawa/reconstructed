@@ -384,7 +384,7 @@ bool EqualId16NoCase(const void* a, const void* b);
 BYTE* FindTextureChunkById16(FFXIFile* file, const void* id16);
 
 // d3d_gfx
-IDirect3DTexture9* CreatTex(LPSTR dat);
+IDirect3DTexture9* CreatTex(LPSTR dat, BYTE flags);
 BOOL InitD3D(HWND hwnd);
 void CleanUpD3D(void);
 IDirect3DTexture9* FindCachedTexture(const void* id16);

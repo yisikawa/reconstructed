@@ -13,7 +13,7 @@ int                 g_texCount   = 0;
 // Direct3D 9 helpers (ported from old_src/ffxidx3d.cpp:
 // CreatTex / InitD3D / CleanUpD3D)
 // -----------------------------------------------------------------------------
-IDirect3DTexture9* CreatTex(LPSTR dat)
+IDirect3DTexture9* CreatTex(LPSTR dat, BYTE flags)
 {
     IDirect3DTexture9* pTex = NULL;
     UINT xx = *(UINT*)(dat + 4);
@@ -21,38 +21,63 @@ IDirect3DTexture9* CreatTex(LPSTR dat)
     D3DLOCKED_RECT rc;
     HRESULT hr;
 
-    if (*(DWORD*)(dat + 0x28) == 'DXT3') {
-        hr = g_pD3DDevice->CreateTexture(xx, yy, 1, 0, D3DFMT_DXT3, D3DPOOL_MANAGED, &pTex, NULL);
-        if (hr != D3D_OK) return NULL;
-        hr = pTex->LockRect(0, &rc, NULL, 0);
-        if (hr == D3D_OK) {
-            CopyMemory(rc.pBits, dat + 0x28 + 12, (xx / 4) * (yy / 4) * 16);
-            pTex->UnlockRect(0);
+    // AltanaView FUN_00405b60: flag 0xA1 selects DXT1/DXT3; anything else
+    // is an A8R8G8B8 palette texture.
+    if (flags == 0xA1) {
+        DWORD formatTag = *(DWORD*)(dat + 0x28);
+        if (formatTag == 'DXT3') {
+            hr = g_pD3DDevice->CreateTexture(xx, yy, 1, 0, D3DFMT_DXT3, D3DPOOL_MANAGED, &pTex, NULL);
+            if (hr != D3D_OK) return NULL;
+            hr = pTex->LockRect(0, &rc, NULL, 0);
+            if (hr == D3D_OK) {
+                CopyMemory(rc.pBits, dat + 0x28 + 12, (xx / 4) * (yy / 4) * 16);
+                pTex->UnlockRect(0);
+            }
+            return pTex;
         }
-        return pTex;
+        if (formatTag == 'DXT1') {
+            hr = g_pD3DDevice->CreateTexture(xx, yy, 1, 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &pTex, NULL);
+            if (hr != D3D_OK) return NULL;
+            hr = pTex->LockRect(0, &rc, NULL, 0);
+            if (hr == D3D_OK) {
+                CopyMemory(rc.pBits, dat + 0x28 + 12, (xx / 4) * (yy / 4) * 8);
+                pTex->UnlockRect(0);
+            }
+            return pTex;
+        }
+        return NULL;
     }
 
-    if (*(DWORD*)(dat + 0x28) == 'DXT1') {
-        hr = g_pD3DDevice->CreateTexture(xx, yy, 1, 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &pTex, NULL);
-        if (hr != D3D_OK) return NULL;
-        hr = pTex->LockRect(0, &rc, NULL, 0);
-        if (hr == D3D_OK) {
-            CopyMemory(rc.pBits, dat + 0x28 + 12, (xx / 4) * (yy / 4) * 8);
-            pTex->UnlockRect(0);
-        }
-        return pTex;
-    }
+    short bpp = *(short*)(dat + 0x0e);
+    if (bpp != 8 && bpp != 4) return NULL;
+    // Bit 5 of the chunk flags selects the palette base: 0xB1 places the
+    // palette at dat+0x2C and indices at dat+0x42C, otherwise +0x28/+0x428.
+    DWORD paletteOffset = 0x28 + ((flags & 0x20) ? 4 : 0);
+    DWORD paletteBytes = (1u << bpp) * 4u;
+    const DWORD* pal = (const DWORD*)(dat + paletteOffset);
+    const BYTE* idx = (const BYTE*)(dat + paletteOffset + paletteBytes);
 
     hr = g_pD3DDevice->CreateTexture(xx, yy, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &pTex, NULL);
     if (hr != D3D_OK) return NULL;
     hr = pTex->LockRect(0, &rc, NULL, 0);
     if (hr == D3D_OK) {
-        for (DWORD jy = 0; jy < yy; jy++) {
-            for (DWORD jx = 0; jx < xx; jx++) {
-                DWORD* pp  = (DWORD*)rc.pBits;
-                BYTE*  idx = (BYTE*)(dat + 0x28 + 0x400);
-                DWORD* pal = (DWORD*)(dat + 0x28);
-                pp[(yy - jy - 1) * xx + jx] = pal[idx[jy * xx + jx]];
+        DWORD* pp = (DWORD*)rc.pBits;
+        if (bpp == 8) {
+            for (DWORD jy = 0; jy < yy; jy++) {
+                for (DWORD jx = 0; jx < xx; jx++) {
+                    pp[(yy - jy - 1) * xx + jx] = pal[idx[jy * xx + jx]];
+                }
+            }
+        } else {
+            DWORD pairs = xx >> 1;
+            for (DWORD jy = 0; jy < yy; jy++) {
+                const BYTE* row = idx + jy * pairs;
+                for (DWORD jx = 0; jx < pairs; jx++) {
+                    BYTE b = row[jx];
+                    DWORD* dst = pp + (yy - jy - 1) * xx + jx * 2;
+                    dst[0] = pal[b >> 4];
+                    dst[1] = pal[b & 0x0f];
+                }
             }
         }
         pTex->UnlockRect(0);
@@ -163,7 +188,7 @@ BOOL RegisterTextureChunk(BYTE* payload)
     TexCacheEntry& e = g_texCache[g_texCount];
     memcpy(e.id, payload + 1, 16);
     e.used = 0;
-    e.pTex = CreatTex((LPSTR)(payload + 0x11));
+    e.pTex = CreatTex((LPSTR)(payload + 0x11), payload[0]);
     if (!e.pTex) return FALSE;
     g_texCount++;
     return TRUE;
